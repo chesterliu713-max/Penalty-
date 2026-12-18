@@ -563,6 +563,9 @@
         conn: null,
         connected: false,
         joinTimeout: null,
+        reconnectTimer: null,
+        reconnectAttempts: 0,
+        maxReconnectAttempts: 4,
         prefix: 'penalty2d-room-',
         rtcConfig: {
           iceServers: [
@@ -620,6 +623,36 @@
             this.conn.send(msg);
           }
         },
+        clearReconnect() {
+          if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+          }
+          this.reconnectAttempts = 0;
+        },
+        scheduleReconnect(peer, statusEl, message, onFailure) {
+          if (this.reconnectTimer || peer !== this.peer || peer.destroyed || this.connected) return;
+          if (this.reconnectAttempts >= this.maxReconnectAttempts) {
+            this.clearReconnect();
+            onFailure();
+            return;
+          }
+
+          const attempt = ++this.reconnectAttempts;
+          const delay = Math.min(1000 * (2 ** (attempt - 1)), 8000);
+          statusEl.textContent = `${message} (${attempt}/${this.maxReconnectAttempts})...`;
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (peer !== this.peer || peer.destroyed || !peer.disconnected) return;
+            try {
+              peer.reconnect();
+            } catch (error) {
+              console.error('Could not reconnect to PeerJS signaling service:', error);
+              this.clearReconnect();
+              onFailure();
+            }
+          }, delay);
+        },
         host(onCodeReady) {
           this.reset();
           state.isHost = true;
@@ -651,6 +684,7 @@
 
             peer.on('open', () => {
               hasOpened = true;
+              this.clearReconnect();
               clearTimeout(timeout);
               onCodeReady(code);
               statusEl.textContent = 'Share this 4-digit code with Player 2 to start!';
@@ -660,8 +694,11 @@
             });
             peer.on('disconnected', () => {
               if (hasOpened && !this.connected && !peer.destroyed) {
-                statusEl.textContent = `Reconnecting room ${code}...`;
-                try { peer.reconnect(); } catch (e) {}
+                this.scheduleReconnect(peer, statusEl, `Reconnecting room ${code}`, () => {
+                  statusEl.textContent = 'Could not restore the signaling connection. This room is offline; host again to get a new code.';
+                  document.getElementById('host-code-out').textContent = '----';
+                  try { peer.destroy(); } catch (e) {}
+                });
               }
             });
             peer.on('error', (err) => {
@@ -715,6 +752,7 @@
 
           peer.on('open', () => {
             hasOpened = true;
+            this.clearReconnect();
             const conn = peer.connect(this.prefix + cleanCode, {
               reliable: true,
               serialization: 'json'
@@ -723,8 +761,14 @@
           });
           peer.on('disconnected', () => {
             if (hasOpened && !this.connected && !peer.destroyed) {
-              statusEl.textContent = `Reconnecting to room ${cleanCode}...`;
-              try { peer.reconnect(); } catch (e) {}
+              this.scheduleReconnect(peer, statusEl, `Reconnecting to room ${cleanCode}`, () => {
+                if (this.joinTimeout) {
+                  clearTimeout(this.joinTimeout);
+                  this.joinTimeout = null;
+                }
+                statusEl.textContent = 'Could not restore the signaling connection. Please try joining again later.';
+                try { peer.destroy(); } catch (e) {}
+              });
             }
           });
           peer.on('error', (err) => {
@@ -750,6 +794,7 @@
         },
         reset() {
           this.connected = false;
+          this.clearReconnect();
           if (this.joinTimeout) {
             clearTimeout(this.joinTimeout);
             this.joinTimeout = null;
