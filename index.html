@@ -1,0 +1,1733 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Penalty Shootout 2D — Solo & P2P</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b1220;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+      touch-action: none;
+    }
+    #game-wrap {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .glass {
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #22c55e, #16a34a);
+      box-shadow: 0 8px 20px rgba(34, 197, 94, 0.35), inset 0 1px 0 rgba(255,255,255,0.28);
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+    .btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(1px) scale(0.98); }
+
+    .btn-secondary {
+      background: linear-gradient(135deg, #3b82f6, #2563eb);
+      box-shadow: 0 8px 20px rgba(59, 130, 246, 0.32), inset 0 1px 0 rgba(255,255,255,0.24);
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+    .btn-secondary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .btn-secondary:active { transform: translateY(1px) scale(0.98); }
+
+    .btn-ghost {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      transition: background 0.12s ease, transform 0.12s ease;
+    }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.15); }
+    .btn-ghost:active { transform: scale(0.97); }
+
+    .dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 9999px;
+      border: 2px solid rgba(255,255,255,0.35);
+      background: rgba(255,255,255,0.08);
+      transition: all 0.25s ease;
+    }
+    .dot.goal { background: #22c55e; border-color: #86efac; box-shadow: 0 0 8px #22c55e; }
+    .dot.miss { background: #ef4444; border-color: #fca5a5; box-shadow: 0 0 8px #ef4444; }
+    .dot.active { border-color: #facc15; box-shadow: 0 0 8px rgba(250,204,21,0.7); }
+
+    @keyframes popBanner {
+      0% { transform: translate(-50%, -50%) scale(0.6); opacity: 0; }
+      20% { transform: translate(-50%, -50%) scale(1.08); opacity: 1; }
+      80% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+      100% { transform: translate(-50%, -50%) scale(0.92); opacity: 0; }
+    }
+    .banner-anim {
+      animation: popBanner 1.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrap">
+    <!-- Main Interactive Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Top HUD Scoreboard -->
+    <div id="hud" class="hidden fixed top-3 left-1/2 -translate-x-1/2 w-[95%] max-w-3xl z-20 flex flex-col gap-2 pointer-events-none">
+      <div class="glass rounded-2xl px-3 sm:px-5 py-2 flex items-center justify-between gap-2 shadow-2xl">
+        <!-- Player 1 / You -->
+        <div class="flex flex-col items-start gap-1 min-w-[96px]">
+          <div class="flex items-center gap-2">
+            <span id="p1-name" class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-emerald-300">YOU</span>
+            <span id="p1-turn-badge" class="hidden text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 font-bold">KICK</span>
+          </div>
+          <div id="p1-dots" class="flex items-center gap-1.5"></div>
+        </div>
+
+        <!-- Score & Round -->
+        <div class="flex flex-col items-center">
+          <div class="flex items-center gap-3 text-2xl sm:text-3xl font-black tracking-tight tabular-nums leading-none">
+            <span id="p1-score" class="text-emerald-400">0</span>
+            <span class="text-slate-400 text-lg">-</span>
+            <span id="p2-score" class="text-sky-400">0</span>
+          </div>
+          <div id="round-label" class="text-[10px] sm:text-xs font-bold uppercase tracking-widest text-amber-300 mt-1">ROUND 1 / 5</div>
+        </div>
+
+        <!-- Player 2 / AI -->
+        <div class="flex flex-col items-end gap-1 min-w-[96px]">
+          <div class="flex items-center gap-2">
+            <span id="p2-turn-badge" class="hidden text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-200 border border-sky-400/40 font-bold">KICK</span>
+            <span id="p2-name" class="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-sky-300">CPU</span>
+          </div>
+          <div id="p2-dots" class="flex items-center gap-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Status Pill + Utility Controls -->
+      <div class="flex items-center justify-between px-1">
+        <div id="status-pill" class="glass rounded-full px-3.5 py-1 text-xs font-bold tracking-wide text-slate-100 shadow-lg">
+          Aim on goal, hold to charge power
+        </div>
+        <div class="flex items-center gap-2 pointer-events-auto">
+          <button id="mute-btn" class="glass rounded-full p-2 text-xs font-bold hover:bg-white/15 active:scale-95 transition" title="Toggle Sound">
+            <span id="mute-icon">🔊</span>
+          </button>
+          <button id="menu-btn" class="glass rounded-full px-3 py-1.5 text-xs font-bold hover:bg-white/15 active:scale-95 transition">
+            Menu
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Touch/Laptop Controls Bar -->
+    <div id="controls-bar" class="hidden fixed bottom-3 left-1/2 -translate-x-1/2 w-[96%] max-w-3xl z-20 flex flex-wrap items-center justify-center gap-2 pointer-events-auto">
+      <!-- Kicker Controls -->
+      <div id="kicker-controls" class="glass rounded-2xl px-3 py-2 flex items-center gap-3 shadow-xl">
+        <div class="flex items-center gap-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-300">Curl</span>
+          <button id="curl-left" class="btn-ghost rounded-lg px-2.5 py-1.5 text-xs font-black">↶</button>
+          <input id="curl-slider" type="range" min="-1" max="1" step="0.05" value="0" class="w-20 sm:w-28 accent-amber-400 cursor-pointer" />
+          <button id="curl-right" class="btn-ghost rounded-lg px-2.5 py-1.5 text-xs font-black">↷</button>
+        </div>
+        <button id="shoot-btn" class="btn-primary rounded-xl px-4 py-2 text-xs sm:text-sm font-extrabold uppercase tracking-wider">
+          Hold to Shoot
+        </button>
+      </div>
+
+      <!-- Keeper Controls -->
+      <div id="keeper-controls" class="hidden glass rounded-2xl px-3 py-2 flex items-center gap-2 shadow-xl">
+        <button data-dive="left" data-height="low" class="dive-btn btn-ghost rounded-xl px-3 py-2 text-xs font-bold">↙ Left Low</button>
+        <button data-dive="left" data-height="high" class="dive-btn btn-ghost rounded-xl px-3 py-2 text-xs font-bold">↖ Left High</button>
+        <button data-dive="center" data-height="low" class="dive-btn btn-ghost rounded-xl px-3 py-2 text-xs font-bold">• Center</button>
+        <button data-dive="right" data-height="high" class="dive-btn btn-ghost rounded-xl px-3 py-2 text-xs font-bold">↗ Right High</button>
+        <button data-dive="right" data-height="low" class="dive-btn btn-ghost rounded-xl px-3 py-2 text-xs font-bold">↘ Right Low</button>
+      </div>
+    </div>
+
+    <!-- Center Result Banner -->
+    <div id="banner" class="hidden fixed top-[42%] left-1/2 z-30 pointer-events-none text-center">
+      <div id="banner-text" class="text-4xl sm:text-6xl font-black uppercase tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]"></div>
+      <div id="banner-sub" class="text-sm sm:text-base font-bold uppercase tracking-widest text-white/90 mt-1 drop-shadow"></div>
+    </div>
+
+    <!-- Main Menu Overlay -->
+    <div id="menu-overlay" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
+      <div class="glass rounded-3xl w-full max-w-md p-6 sm:p-7 shadow-2xl border border-white/15">
+        <div class="text-center mb-5">
+          <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-3xl mb-2">⚽</div>
+          <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">PENALTY SHOOTOUT</h1>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1">Behind-the-kicker 2D • Curl • Manual Keeper • Serverless P2P</p>
+        </div>
+
+        <!-- Difficulty Selector -->
+        <div class="mb-4">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Single-Player AI Difficulty</div>
+          <div class="grid grid-cols-3 gap-2">
+            <button data-diff="easy" class="diff-btn btn-ghost rounded-xl py-2 text-xs font-bold">Easy</button>
+            <button data-diff="medium" class="diff-btn btn-ghost rounded-xl py-2 text-xs font-bold border-emerald-400 bg-emerald-500/20 text-emerald-200">Medium</button>
+            <button data-diff="hard" class="diff-btn btn-ghost rounded-xl py-2 text-xs font-bold">Hard</button>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-3">
+          <button id="start-solo-btn" class="btn-primary w-full rounded-2xl py-3.5 text-sm font-extrabold uppercase tracking-wider">
+            Play Solo vs CPU
+          </button>
+          <button id="open-p2p-btn" class="btn-secondary w-full rounded-2xl py-3.5 text-sm font-extrabold uppercase tracking-wider">
+            2-Player P2P (No Server)
+          </button>
+        </div>
+
+        <div class="mt-5 pt-4 border-t border-white/10 text-[11px] text-slate-300 space-y-1">
+          <div><strong class="text-white">Shoot:</strong> Move/drag aim reticle • Hold Space or button for power • Q/E or slider for curl.</div>
+          <div><strong class="text-white">Keep:</strong> Click/tap a dive zone or press A/S/D (+ W for high jump).</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Serverless WebRTC P2P Lobby Modal -->
+    <div id="p2p-overlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+      <div class="glass rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl border border-white/15 max-h-[92vh] overflow-y-auto">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h2 class="text-lg sm:text-xl font-black text-white">P2P Direct Match</h2>
+            <p class="text-[11px] text-slate-300">Share a 4-digit code to play directly peer-to-peer.</p>
+          </div>
+          <button id="p2p-close-btn" class="btn-ghost rounded-xl px-3 py-1.5 text-xs font-bold">Back</button>
+        </div>
+
+        <!-- Step 1: Role -->
+        <div class="grid grid-cols-2 gap-2 mb-4">
+          <button id="p2p-host-btn" class="btn-primary rounded-xl py-2.5 text-xs font-extrabold uppercase tracking-wider">1. Host Match</button>
+          <button id="p2p-join-btn" class="btn-secondary rounded-xl py-2.5 text-xs font-extrabold uppercase tracking-wider">2. Join Match</button>
+        </div>
+
+        <div id="p2p-status" class="text-xs font-semibold text-amber-300 bg-amber-500/10 border border-amber-400/25 rounded-xl px-3 py-2 mb-3">
+          Choose Host Match (Player 1) or Join Match (Player 2).
+        </div>
+
+        <!-- Host Flow (4-Digit Code) -->
+        <div id="p2p-host-panel" class="hidden space-y-3 text-center">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Your 4-Digit Room Code</div>
+          <div id="host-code-out" class="text-4xl sm:text-5xl font-black tracking-[0.28em] text-emerald-300 bg-slate-900/90 border border-emerald-400/30 rounded-2xl py-4 pl-3 select-all">
+            ----
+          </div>
+          <button id="copy-code-btn" class="btn-ghost w-full rounded-xl py-2.5 text-xs font-bold">Copy 4-Digit Code</button>
+          <p class="text-[11px] text-slate-400">Waiting for Player 2 to enter this code and join...</p>
+        </div>
+
+        <!-- Join Flow (4-Digit Code) -->
+        <div id="p2p-join-panel" class="hidden space-y-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Enter Host's 4-Digit Code</label>
+            <input id="join-code-in" type="text" inputmode="numeric" maxlength="4" placeholder="1234" class="w-full text-center text-3xl font-black tracking-[0.28em] rounded-2xl bg-slate-900/90 border border-white/15 py-3 text-sky-300 focus:outline-none focus:border-sky-400" />
+          </div>
+          <button id="join-connect-btn" class="btn-secondary w-full rounded-2xl py-3 text-xs font-extrabold uppercase tracking-wider">Join Match</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Match Over Modal -->
+    <div id="gameover-overlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+      <div class="glass rounded-3xl w-full max-w-sm p-6 text-center shadow-2xl border border-white/15">
+        <div id="gameover-emoji" class="text-5xl mb-2">🏆</div>
+        <h2 id="gameover-title" class="text-3xl font-black uppercase tracking-tight text-white">VICTORY!</h2>
+        <div id="gameover-score" class="text-xl font-extrabold text-emerald-300 mt-1 tabular-nums">5 - 4</div>
+        <p id="gameover-sub" class="text-xs text-slate-300 mt-2">Shootout finished in 5 rounds.</p>
+        <div class="flex flex-col gap-2.5 mt-5">
+          <button id="rematch-btn" class="btn-primary w-full rounded-2xl py-3 text-sm font-extrabold uppercase tracking-wider">Rematch</button>
+          <button id="gameover-menu-btn" class="btn-ghost w-full rounded-2xl py-3 text-sm font-bold">Back to Menu</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-50 glass rounded-full px-4 py-2 text-xs font-bold text-white shadow-xl"></div>
+  </div>
+
+  <script>
+    (() => {
+      // ============================================================
+      // 1. CANVAS & DOM REFERENCES
+      // ============================================================
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+
+      const ui = {
+        hud: document.getElementById('hud'),
+        controlsBar: document.getElementById('controls-bar'),
+        kickerControls: document.getElementById('kicker-controls'),
+        keeperControls: document.getElementById('keeper-controls'),
+        p1Name: document.getElementById('p1-name'),
+        p2Name: document.getElementById('p2-name'),
+        p1Score: document.getElementById('p1-score'),
+        p2Score: document.getElementById('p2-score'),
+        p1Dots: document.getElementById('p1-dots'),
+        p2Dots: document.getElementById('p2-dots'),
+        p1TurnBadge: document.getElementById('p1-turn-badge'),
+        p2TurnBadge: document.getElementById('p2-turn-badge'),
+        roundLabel: document.getElementById('round-label'),
+        statusPill: document.getElementById('status-pill'),
+        muteIcon: document.getElementById('mute-icon'),
+        curlSlider: document.getElementById('curl-slider'),
+        shootBtn: document.getElementById('shoot-btn'),
+        banner: document.getElementById('banner'),
+        bannerText: document.getElementById('banner-text'),
+        bannerSub: document.getElementById('banner-sub'),
+        menuOverlay: document.getElementById('menu-overlay'),
+        p2pOverlay: document.getElementById('p2p-overlay'),
+        gameoverOverlay: document.getElementById('gameover-overlay'),
+        gameoverEmoji: document.getElementById('gameover-emoji'),
+        gameoverTitle: document.getElementById('gameover-title'),
+        gameoverScore: document.getElementById('gameover-score'),
+        gameoverSub: document.getElementById('gameover-sub'),
+        toast: document.getElementById('toast')
+      };
+
+      const keys = {};
+
+      // ============================================================
+      // 2. GAME STATE
+      // ============================================================
+      const state = {
+        mode: 'menu', // 'menu' | 'solo' | 'p2p'
+        difficulty: 'medium',
+        phase: 'aiming', // 'aiming' | 'charging' | 'waiting_peer' | 'shooting' | 'result' | 'gameover'
+        round: 1,
+        turnPlayer: 1,
+        localPlayer: 1,
+        isHost: true,
+        suddenDeath: false,
+        scores: [0, 0],
+        history: [[], []],
+
+        // Layout metrics (set in resizeCanvas)
+        width: window.innerWidth,
+        height: window.innerHeight,
+        goalRect: { left: 0, right: 0, top: 0, bottom: 0, w: 0, h: 0 },
+        spot: { x: 0, y: 0 },
+
+        // Aim & shot controls
+        aimX: 0,
+        aimY: 0.45,
+        curl: 0,
+        power: 0,
+        powerDir: 1,
+        charging: false,
+
+        // Keeper state
+        keeperChoice: 'center',
+        keeperHeight: 'low',
+        keeperCommitted: false,
+        keeper: { x: 0, y: 0, targetX: 0, targetY: 0, diving: false, diveDir: 0, diveTimer: 0 },
+
+        // Ball state
+        ball: {
+          x: 0, y: 0.08, z: 0,
+          vx: 0, vy: 0, vz: 0,
+          curl: 0, active: false, hitOutcome: null, trail: [], spinAngle: 0
+        },
+
+        // Pending turn data
+        pendingShot: null,
+        pendingDive: null,
+
+        // Juice & FX
+        resultTimer: 0,
+        shake: 0,
+        netRipple: 0,
+        netRippleX: 0,
+        netRippleY: 0.5,
+        confetti: []
+      };
+
+      // ============================================================
+      // 3. PROCEDURAL WEB AUDIO ENGINE
+      // ============================================================
+      const AudioEngine = {
+        ctx: null,
+        muted: false,
+        ensure() {
+          if (!this.ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) this.ctx = new AC();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+        },
+        whistle() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(2450, now);
+          osc.frequency.linearRampToValueAtTime(2600, now + 0.08);
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.19);
+        },
+        kick(power = 0.7) {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(150 + power * 60, now);
+          osc.frequency.exponentialRampToValueAtTime(42, now + 0.14);
+          gain.gain.setValueAtTime(0.28, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.17);
+        },
+        save() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(220, now);
+          osc.frequency.exponentialRampToValueAtTime(90, now + 0.12);
+          gain.gain.setValueAtTime(0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.14);
+        },
+        post() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(340, now + 0.25);
+          gain.gain.setValueAtTime(0.14, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.3);
+        },
+        goalCheer() {
+          if (this.muted || !this.ctx) return;
+          const now = this.ctx.currentTime;
+          [440, 554.37, 659.25].forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + i * 0.05);
+            gain.gain.setValueAtTime(0.11, now + i * 0.05);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + i * 0.05);
+            osc.stop(now + 0.68);
+          });
+        }
+      };
+
+      // ============================================================
+      // 4. RESPONSIVE LAYOUT, PROJECTION & UI HELPERS
+      // ============================================================
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        canvas.style.width = w + 'px';
+        canvas.style.height = h + 'px';
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        state.width = w;
+        state.height = h;
+
+        const goalW = Math.min(w * 0.68, 560);
+        const goalH = Math.min(h * 0.31, goalW * 0.44);
+        const goalLeft = (w - goalW) / 2;
+        const goalBottom = Math.min(h * 0.56, Math.max(goalH + 95, h * 0.52));
+
+        state.goalRect = {
+          left: goalLeft,
+          right: goalLeft + goalW,
+          top: goalBottom - goalH,
+          bottom: goalBottom,
+          w: goalW,
+          h: goalH
+        };
+        state.spot = {
+          x: w / 2,
+          y: Math.min(h * 0.84, h - 98)
+        };
+      }
+      window.addEventListener('resize', resizeCanvas);
+
+      function project(x, y, z) {
+        const g = state.goalRect;
+        const t = Math.max(0, Math.min(1.25, z));
+        const scale = 1 - t * 0.58;
+        const sx = state.spot.x + (x * g.w * 0.5) * t;
+        const groundY = state.spot.y + (g.bottom - state.spot.y) * t;
+        const sy = groundY - y * g.h * (0.35 + 0.65 * t);
+        return { x: sx, y: sy, scale };
+      }
+
+      function screenToGoal(clientX, clientY) {
+        const rect = canvas.getBoundingClientRect();
+        const px = clientX - rect.left;
+        const py = clientY - rect.top;
+        const g = state.goalRect;
+        const x = ((px - g.left) / g.w) * 2 - 1;
+        const y = (g.bottom - py) / g.h;
+        return {
+          x: Math.max(-1.15, Math.min(1.15, x)),
+          y: Math.max(0.05, Math.min(1.18, y))
+        };
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        ui.toast.textContent = msg;
+        ui.toast.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => ui.toast.classList.add('hidden'), 2200);
+      }
+
+      function showBanner(title, sub, color) {
+        ui.bannerText.textContent = title;
+        ui.bannerText.style.color = color || '#ffffff';
+        ui.bannerSub.textContent = sub || '';
+        ui.banner.classList.remove('hidden', 'banner-anim');
+        void ui.banner.offsetWidth;
+        ui.banner.classList.add('banner-anim');
+      }
+
+      function copyText(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+          showToast('Copied: ' + text);
+        } catch (e) {
+          showToast('Code: ' + text);
+        }
+        document.body.removeChild(ta);
+      }
+
+      // ============================================================
+      // 5. P2P MULTIPLAYER (4-Digit Room Codes via PeerJS)
+      // ============================================================
+      const P2P = {
+        peer: null,
+        conn: null,
+        connected: false,
+        joinTimeout: null,
+        prefix: 'penalty2d-room-',
+        rtcConfig: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' },
+            {
+              urls: 'turn:openrelay.metered.ca:80',
+              username: 'openrelayproject',
+              credential: 'openrelayproject'
+            },
+            {
+              urls: 'turn:openrelay.metered.ca:443',
+              username: 'openrelayproject',
+              credential: 'openrelayproject'
+            },
+            {
+              urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+              username: 'openrelayproject',
+              credential: 'openrelayproject'
+            }
+          ]
+        },
+
+        genCode() {
+          return String(Math.floor(1000 + Math.random() * 9000));
+        },
+        setupConn(conn) {
+          this.conn = conn;
+          conn.on('open', () => {
+            this.connected = true;
+            if (this.joinTimeout) {
+              clearTimeout(this.joinTimeout);
+              this.joinTimeout = null;
+            }
+            document.getElementById('p2p-status').textContent = 'Connected! Launching match...';
+            ui.p2pOverlay.classList.add('hidden');
+            startMatch('p2p');
+          });
+          conn.on('data', (msg) => {
+            if (msg && typeof msg === 'object') {
+              handlePeerMessage(msg);
+            }
+          });
+          conn.on('close', () => {
+            this.connected = false;
+            showToast('Peer disconnected');
+          });
+          conn.on('error', () => {
+            this.connected = false;
+          });
+        },
+        send(msg) {
+          if (this.conn && this.conn.open) {
+            this.conn.send(msg);
+          }
+        },
+        host(onCodeReady) {
+          this.reset();
+          state.isHost = true;
+          state.localPlayer = 1;
+
+          const statusEl = document.getElementById('p2p-status');
+
+          const tryCreate = (attemptsLeft) => {
+            const code = this.genCode();
+            onCodeReady(code);
+            statusEl.textContent = `Registering room ${code} with signaling server...`;
+
+            const peer = new Peer(this.prefix + code, {
+              host: '0.peerjs.com',
+              port: 443,
+              path: '/',
+              secure: true,
+              debug: 1,
+              config: this.rtcConfig
+            });
+            this.peer = peer;
+
+            const timeout = setTimeout(() => {
+              if (!peer.open) {
+                statusEl.textContent = 'Signaling server timed out. Try opening the file directly in a browser tab or check your network.';
+                try { peer.destroy(); } catch (e) {}
+              }
+            }, 8000);
+
+            peer.on('open', () => {
+              clearTimeout(timeout);
+              onCodeReady(code);
+              statusEl.textContent = 'Share this 4-digit code with Player 2 to start!';
+            });
+            peer.on('connection', (conn) => {
+              this.setupConn(conn);
+            });
+            peer.on('error', (err) => {
+              clearTimeout(timeout);
+              if (err.type === 'unavailable-id' && attemptsLeft > 0) {
+                peer.destroy();
+                tryCreate(attemptsLeft - 1);
+              } else {
+                statusEl.textContent = 'Connection error: ' + (err.message || err.type || 'Unable to reach PeerJS server.');
+              }
+            });
+          };
+
+          tryCreate(5);
+        },
+        join(code) {
+          this.reset();
+          state.isHost = false;
+          state.localPlayer = 2;
+
+          const statusEl = document.getElementById('p2p-status');
+          const cleanCode = code.replace(/\D/g, '').slice(0, 4);
+          if (cleanCode.length !== 4) {
+            showToast('Please enter a 4-digit code');
+            return;
+          }
+
+          statusEl.textContent = `Connecting to room ${cleanCode}...`;
+          const peer = new Peer({
+            host: '0.peerjs.com',
+            port: 443,
+            path: '/',
+            secure: true,
+            debug: 1,
+            config: this.rtcConfig
+          });
+          this.peer = peer;
+
+          this.joinTimeout = setTimeout(() => {
+            if (!this.connected) {
+              statusEl.textContent = 'Timed out connecting to room ' + cleanCode + '. Try opening the hosted URL outside Google Sites or check the code.';
+              try { peer.destroy(); } catch (e) {}
+            }
+          }, 15000);
+
+          peer.on('open', () => {
+            const conn = peer.connect(this.prefix + cleanCode, {
+              reliable: true,
+              serialization: 'json'
+            });
+            this.setupConn(conn);
+          });
+          peer.on('error', (err) => {
+            if (this.joinTimeout) {
+              clearTimeout(this.joinTimeout);
+              this.joinTimeout = null;
+            }
+            statusEl.textContent = 'Could not join room ' + cleanCode + ': ' + (err.message || err.type || 'Check the code and try again.');
+          });
+        },
+        reset() {
+          this.connected = false;
+          if (this.joinTimeout) {
+            clearTimeout(this.joinTimeout);
+            this.joinTimeout = null;
+          }
+          if (this.conn) { try { this.conn.close(); } catch (e) {} }
+          if (this.peer) { try { this.peer.destroy(); } catch (e) {} }
+          this.conn = null;
+          this.peer = null;
+        }
+      };
+
+      function handlePeerMessage(msg) {
+        if (msg.type === 'shot') {
+          state.pendingShot = msg.data;
+          tryLaunchRound();
+        } else if (msg.type === 'dive') {
+          state.pendingDive = msg.data;
+          tryLaunchRound();
+        } else if (msg.type === 'rematch') {
+          startMatch('p2p');
+        }
+      }
+
+      // ============================================================
+      // 6. MATCH FLOW & TURN MANAGEMENT
+      // ============================================================
+      function isLocalKicker() {
+        return state.mode === 'solo'
+          ? state.turnPlayer === 1
+          : state.turnPlayer === state.localPlayer;
+      }
+
+      function startMatch(mode) {
+        state.mode = mode;
+        state.round = 1;
+        state.turnPlayer = 1;
+        state.suddenDeath = false;
+        state.scores = [0, 0];
+        state.history = [[], []];
+        state.confetti = [];
+
+        ui.menuOverlay.classList.add('hidden');
+        ui.gameoverOverlay.classList.add('hidden');
+        ui.hud.classList.remove('hidden');
+        ui.controlsBar.classList.remove('hidden');
+
+        if (mode === 'solo') {
+          ui.p1Name.textContent = 'YOU';
+          ui.p2Name.textContent = `CPU (${state.difficulty.toUpperCase()})`;
+        } else {
+          ui.p1Name.textContent = state.localPlayer === 1 ? 'P1 (YOU)' : 'P1 (HOST)';
+          ui.p2Name.textContent = state.localPlayer === 2 ? 'P2 (YOU)' : 'P2 (PEER)';
+        }
+
+        beginTurn();
+      }
+
+      function beginTurn() {
+        state.pendingShot = null;
+        state.pendingDive = null;
+        state.keeperCommitted = false;
+        state.power = 0;
+        state.powerDir = 1;
+        state.charging = false;
+        state.curl = 0;
+        ui.curlSlider.value = '0';
+
+        // Reset ball & keeper
+        state.ball = {
+          x: 0, y: 0.08, z: 0,
+          vx: 0, vy: 0, vz: 0,
+          curl: 0,
+          active: false,
+          hitOutcome: null,
+          trail: [],
+          spinAngle: 0
+        };
+        state.keeper = {
+          x: 0, y: 0,
+          targetX: 0, targetY: 0,
+          diving: false,
+          diveDir: 0,
+          diveTimer: 0
+        };
+
+        state.phase = 'aiming';
+        updateHUD();
+        AudioEngine.whistle();
+
+        if (isLocalKicker()) {
+          ui.kickerControls.classList.remove('hidden');
+          ui.keeperControls.classList.add('hidden');
+          ui.statusPill.textContent = state.mode === 'p2p'
+            ? 'YOUR KICK — Aim, set curl & hold to shoot!'
+            : 'YOUR KICK — Aim on goal & hold Space/button to shoot!';
+        } else {
+          ui.kickerControls.classList.add('hidden');
+          ui.keeperControls.classList.remove('hidden');
+          ui.statusPill.textContent = state.mode === 'p2p'
+            ? 'YOUR SAVE — Pick a dive zone before they shoot!'
+            : 'YOUR SAVE — Tap or press A/S/D (+W high) to dive!';
+          // In solo mode, AI picks a shot after player dives
+        }
+      }
+
+      function updateHUD() {
+        ui.p1Score.textContent = state.scores[0];
+        ui.p2Score.textContent = state.scores[1];
+        ui.roundLabel.textContent = state.suddenDeath
+          ? `SUDDEN DEATH • ${state.round}`
+          : `ROUND ${state.round} / 5`;
+
+        ui.p1TurnBadge.classList.toggle('hidden', state.turnPlayer !== 1);
+        ui.p2TurnBadge.classList.toggle('hidden', state.turnPlayer !== 2);
+
+        const maxDots = Math.max(5, state.history[0].length, state.history[1].length);
+        const renderDots = (container, list, playerIdx) => {
+          container.innerHTML = '';
+          for (let i = 0; i < maxDots; i++) {
+            const d = document.createElement('div');
+            d.className = 'dot';
+            if (list[i] === 'goal') d.classList.add('goal');
+            else if (list[i] === 'miss') d.classList.add('miss');
+            else if (i === state.round - 1 && state.turnPlayer === playerIdx && state.phase !== 'gameover') {
+              d.classList.add('active');
+            }
+            container.appendChild(d);
+          }
+        };
+        renderDots(ui.p1Dots, state.history[0], 1);
+        renderDots(ui.p2Dots, state.history[1], 2);
+      }
+
+      // AI decisions
+      function aiPickDive(shot) {
+        const diff = state.difficulty;
+        const accuracy = diff === 'easy' ? 0.14 : diff === 'medium' ? 0.30 : 0.48;
+        const willGuessRight = Math.random() < accuracy;
+
+        let dir = 'center';
+        let height = 'low';
+        if (willGuessRight) {
+          dir = shot.aimX < -0.25 ? 'left' : shot.aimX > 0.25 ? 'right' : 'center';
+          height = shot.aimY > 0.52 ? 'high' : 'low';
+        } else {
+          const dirs = ['left', 'center', 'right'];
+          dir = dirs[Math.floor(Math.random() * dirs.length)];
+          height = Math.random() > 0.5 ? 'high' : 'low';
+        }
+        return { dir, height };
+      }
+
+      function aiPickShot() {
+        const diff = state.difficulty;
+        const missChance = diff === 'easy' ? 0.32 : diff === 'medium' ? 0.18 : 0.08;
+        const edgeMargin = diff === 'easy' ? 0.65 : diff === 'medium' ? 0.78 : 0.85;
+        let aimX = (Math.random() * 2 - 1) * edgeMargin;
+        let aimY = 0.2 + Math.random() * 0.56;
+        let curl = (Math.random() * 0.9 - 0.45) * (diff === 'hard' ? 1 : 0.5);
+        let power = 0.54 + Math.random() * 0.20;
+
+        if (Math.random() < missChance) {
+          aimX = Math.random() > 0.5 ? 1.18 : -1.18;
+        }
+        return { aimX, aimY, curl, power };
+      }
+
+      function commitLocalShot() {
+        if (state.phase !== 'charging' && state.phase !== 'aiming') return;
+        const pwr = Math.max(0.28, state.power || 0.72);
+        const shot = {
+          aimX: state.aimX,
+          aimY: state.aimY,
+          curl: state.curl,
+          power: pwr
+        };
+        state.charging = false;
+        state.pendingShot = shot;
+
+        if (state.mode === 'solo') {
+          state.pendingDive = aiPickDive(shot);
+          launchBall(shot, state.pendingDive);
+        } else {
+          state.phase = 'waiting_peer';
+          ui.statusPill.textContent = 'Shot locked! Waiting for opponent dive...';
+          P2P.send({ type: 'shot', data: shot });
+          tryLaunchRound();
+        }
+      }
+
+      function commitLocalDive(dir, height) {
+        if (state.phase !== 'aiming' || isLocalKicker()) return;
+        state.keeperChoice = dir;
+        state.keeperHeight = height;
+        state.keeperCommitted = true;
+        const dive = { dir, height };
+        state.pendingDive = dive;
+
+        if (state.mode === 'solo') {
+          state.pendingShot = aiPickShot();
+          launchBall(state.pendingShot, dive);
+        } else {
+          state.phase = 'waiting_peer';
+          ui.statusPill.textContent = 'Dive locked! Waiting for opponent kick...';
+          P2P.send({ type: 'dive', data: dive });
+          tryLaunchRound();
+        }
+      }
+
+      function tryLaunchRound() {
+        if (state.pendingShot && state.pendingDive && state.phase !== 'shooting') {
+          launchBall(state.pendingShot, state.pendingDive);
+        }
+      }
+
+      // ============================================================
+      // 7. SHOT PHYSICS & COLLISION
+      // ============================================================
+      function launchBall(shot, dive) {
+        state.phase = 'shooting';
+        const flightTime = 0.62 + (1 - Math.min(1, shot.power)) * 0.28;
+
+        // If power is overcharged (> 0.94), ball sails high
+        const overchargeLift = shot.power > 0.93 ? (shot.power - 0.93) * 4.2 : 0;
+
+        // Initial velocity compensates slightly for gravity and curl so aiming feels fair
+        const grav = 1.65;
+        const lateralCurlAccel = shot.curl * 1.45;
+        const endX = shot.aimX;
+        const endY = shot.aimY + overchargeLift;
+
+        state.ball.x = 0;
+        state.ball.y = 0.08;
+        state.ball.z = 0;
+        state.ball.vz = 1 / flightTime;
+        state.ball.vx = (endX - 0.5 * lateralCurlAccel * flightTime * flightTime) / flightTime;
+        state.ball.vy = (endY - 0.08 + 0.5 * grav * flightTime * flightTime) / flightTime;
+        state.ball.curl = lateralCurlAccel;
+        state.ball.active = true;
+        state.ball.hitOutcome = null;
+        state.ball.trail = [];
+
+        // Launch goalkeeper dive
+        const targetX = dive.dir === 'left' ? -0.66 : dive.dir === 'right' ? 0.66 : 0;
+        const targetY = dive.height === 'high' ? 0.64 : 0.26;
+        state.keeper.targetX = targetX;
+        state.keeper.targetY = targetY;
+        state.keeper.diving = true;
+        state.keeper.diveDir = dive.dir === 'left' ? -1 : dive.dir === 'right' ? 1 : 0;
+        state.keeper.diveTimer = 0;
+
+        AudioEngine.kick(shot.power);
+        ui.statusPill.textContent = shot.curl > 0.25 ? 'Curving right!' : shot.curl < -0.25 ? 'Curving left!' : 'Shot away!';
+      }
+
+      function resolveBallAtGoal() {
+        const bx = state.ball.x;
+        const by = state.ball.y;
+        const kx = state.keeper.targetX;
+        const ky = state.keeper.targetY;
+
+        // Keeper hitbox (more generous for player saves, slightly tighter for AI in solo mode)
+        const isPlayerSaving = state.mode === 'solo' && !isLocalKicker();
+        const reachX = (state.keeper.diveDir === 0 ? 0.24 : 0.34) * (isPlayerSaving ? 1.32 : state.mode === 'solo' ? 0.82 : 1);
+        const reachY = 0.30 * (isPlayerSaving ? 1.32 : state.mode === 'solo' ? 0.84 : 1);
+        const saved = Math.abs(bx - kx) <= reachX && Math.abs(by - ky) <= reachY && Math.abs(bx) <= 1.0 && by <= 1.0;
+
+        // Post / crossbar hit
+        const hitPost = (Math.abs(Math.abs(bx) - 1.0) < 0.07 && by <= 1.03) ||
+                        (Math.abs(bx) <= 1.03 && Math.abs(by - 1.0) < 0.07);
+
+        let outcome = 'miss';
+        if (saved) {
+          outcome = 'saved';
+          AudioEngine.save();
+          state.shake = 10;
+          state.ball.vz *= -0.35;
+          state.ball.vx += (bx >= kx ? 0.9 : -0.9);
+          state.ball.vy = 0.6;
+          showBanner('SAVED!', 'Brilliant stop by the keeper', '#38bdf8');
+        } else if (hitPost) {
+          outcome = 'post';
+          AudioEngine.post();
+          state.shake = 14;
+          state.ball.vz *= -0.45;
+          state.ball.vy = 0.5;
+          showBanner('WOODWORK!', 'Off the frame!', '#facc15');
+        } else if (Math.abs(bx) < 0.98 && by >= 0 && by < 0.98) {
+          outcome = 'goal';
+          AudioEngine.goalCheer();
+          state.netRipple = 1;
+          state.netRippleX = bx;
+          state.netRippleY = by;
+          spawnConfetti();
+          showBanner('GOAL!', state.turnPlayer === 1 ? 'Clinical finish!' : 'Back of the net!', '#4ade80');
+        } else {
+          outcome = 'miss';
+          showBanner(by >= 1 ? 'OVER!' : 'WIDE!', 'Missed the target', '#f87171');
+        }
+
+        state.ball.hitOutcome = outcome;
+        state.phase = 'result';
+        state.resultTimer = 1.65;
+
+        const pIdx = state.turnPlayer - 1;
+        if (outcome === 'goal') {
+          state.scores[pIdx]++;
+          state.history[pIdx].push('goal');
+        } else {
+          state.history[pIdx].push('miss');
+        }
+        updateHUD();
+      }
+
+      function advanceTurnOrFinish() {
+        const s1 = state.scores[0];
+        const s2 = state.scores[1];
+        const k1 = state.history[0].length;
+        const k2 = state.history[1].length;
+
+        // Early clinch in best of 5
+        if (!state.suddenDeath && k1 <= 5 && k2 <= 5) {
+          const rem1 = 5 - k1;
+          const rem2 = 5 - k2;
+          if (s1 > s2 + rem2 || s2 > s1 + rem1) {
+            finishMatch();
+            return;
+          }
+        }
+
+        if (state.turnPlayer === 1) {
+          state.turnPlayer = 2;
+        } else {
+          // End of round pair
+          if (k1 >= 5 && k2 >= 5) {
+            if (s1 !== s2) {
+              finishMatch();
+              return;
+            }
+            state.suddenDeath = true;
+          }
+          state.turnPlayer = 1;
+          state.round++;
+        }
+        beginTurn();
+      }
+
+      function finishMatch() {
+        state.phase = 'gameover';
+        const s1 = state.scores[0];
+        const s2 = state.scores[1];
+        const iWon = (state.localPlayer === 1 && s1 > s2) || (state.localPlayer === 2 && s2 > s1);
+
+        ui.gameoverEmoji.textContent = iWon ? '🏆' : '🧤';
+        ui.gameoverTitle.textContent = iWon ? 'VICTORY!' : 'DEFEAT';
+        ui.gameoverScore.textContent = `${s1} - ${s2}`;
+        ui.gameoverSub.textContent = state.suddenDeath
+          ? `Won in sudden death (Round ${state.round}).`
+          : `Decided in ${state.round} rounds.`;
+        ui.gameoverOverlay.classList.remove('hidden');
+      }
+
+      function spawnConfetti() {
+        const colors = ['#4ade80', '#facc15', '#38bdf8', '#f8fafc', '#fb7185'];
+        for (let i = 0; i < 65; i++) {
+          state.confetti.push({
+            x: state.goalRect.left + Math.random() * state.goalRect.w,
+            y: state.goalRect.top + Math.random() * state.goalRect.h * 0.5,
+            vx: (Math.random() - 0.5) * 280,
+            vy: -160 - Math.random() * 200,
+            color: colors[i % colors.length],
+            size: 5 + Math.random() * 6,
+            life: 1.4 + Math.random() * 0.6
+          });
+        }
+      }
+
+      // ============================================================
+      // 8. INPUT HANDLING (Laptop Mouse/Keyboard + Tablet Touch)
+      // ============================================================
+      function updateAimFromPointer(clientX, clientY) {
+        if (!isLocalKicker() || (state.phase !== 'aiming' && state.phase !== 'charging')) return;
+        const g = screenToGoal(clientX, clientY);
+        state.aimX = g.x;
+        state.aimY = g.y;
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (state.mode === 'menu' || state.phase === 'gameover') return;
+        AudioEngine.ensure();
+
+        if (!isLocalKicker() && state.phase === 'aiming') {
+          const g = screenToGoal(e.clientX, e.clientY);
+          const dir = g.x < -0.28 ? 'left' : g.x > 0.28 ? 'right' : 'center';
+          const height = g.y > 0.52 ? 'high' : 'low';
+          commitLocalDive(dir, height);
+          return;
+        }
+
+        if (isLocalKicker() && state.phase === 'aiming') {
+          updateAimFromPointer(e.clientX, e.clientY);
+          state.phase = 'charging';
+          state.charging = true;
+          state.power = 0.25;
+          state.powerDir = 1;
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        updateAimFromPointer(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('pointerup', () => {
+        if (state.charging && isLocalKicker()) {
+          commitLocalShot();
+        }
+      });
+
+      // Shoot button (tablet-friendly hold)
+      ui.shootBtn.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        AudioEngine.ensure();
+        if (isLocalKicker() && state.phase === 'aiming') {
+          state.phase = 'charging';
+          state.charging = true;
+          state.power = 0.25;
+          state.powerDir = 1;
+        }
+      });
+      ui.shootBtn.addEventListener('pointerup', (e) => {
+        e.stopPropagation();
+        if (state.charging && isLocalKicker()) commitLocalShot();
+      });
+
+      // Curl controls
+      ui.curlSlider.addEventListener('input', (e) => {
+        state.curl = parseFloat(e.target.value);
+      });
+      document.getElementById('curl-left').addEventListener('click', () => {
+        state.curl = Math.max(-1, +(state.curl - 0.25).toFixed(2));
+        ui.curlSlider.value = state.curl;
+      });
+      document.getElementById('curl-right').addEventListener('click', () => {
+        state.curl = Math.min(1, +(state.curl + 0.25).toFixed(2));
+        ui.curlSlider.value = state.curl;
+      });
+
+      // Keeper buttons
+      document.querySelectorAll('.dive-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          commitLocalDive(btn.dataset.dive, btn.dataset.height);
+        });
+      });
+
+      // Keyboard controls
+      window.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+        if (state.mode === 'menu' || state.phase === 'gameover') return;
+
+        if (isLocalKicker()) {
+          if (e.code === 'Space' && state.phase === 'aiming' && !state.charging) {
+            e.preventDefault();
+            state.phase = 'charging';
+            state.charging = true;
+            state.power = 0.25;
+            state.powerDir = 1;
+          }
+          if (e.code === 'KeyQ') {
+            state.curl = Math.max(-1, +(state.curl - 0.15).toFixed(2));
+            ui.curlSlider.value = state.curl;
+          }
+          if (e.code === 'KeyE') {
+            state.curl = Math.min(1, +(state.curl + 0.15).toFixed(2));
+            ui.curlSlider.value = state.curl;
+          }
+        } else if (state.phase === 'aiming') {
+          const high = keys['KeyW'] || keys['ArrowUp'] ? 'high' : 'low';
+          if (e.code === 'KeyA' || e.code === 'ArrowLeft') commitLocalDive('left', high);
+          if (e.code === 'KeyS' || e.code === 'ArrowDown') commitLocalDive('center', high);
+          if (e.code === 'KeyD' || e.code === 'ArrowRight') commitLocalDive('right', high);
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+        if (e.code === 'Space' && state.charging && isLocalKicker()) {
+          commitLocalShot();
+        }
+      });
+
+      // Menu & UI buttons
+      document.querySelectorAll('.diff-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.difficulty = btn.dataset.diff;
+          document.querySelectorAll('.diff-btn').forEach((b) => {
+            b.classList.remove('border-emerald-400', 'bg-emerald-500/20', 'text-emerald-200');
+          });
+          btn.classList.add('border-emerald-400', 'bg-emerald-500/20', 'text-emerald-200');
+        });
+      });
+
+      document.getElementById('start-solo-btn').addEventListener('click', () => {
+        AudioEngine.ensure();
+        startMatch('solo');
+      });
+
+      document.getElementById('open-p2p-btn').addEventListener('click', () => {
+        ui.menuOverlay.classList.add('hidden');
+        ui.p2pOverlay.classList.remove('hidden');
+      });
+
+      document.getElementById('p2p-close-btn').addEventListener('click', () => {
+        ui.p2pOverlay.classList.add('hidden');
+        ui.menuOverlay.classList.remove('hidden');
+      });
+
+      document.getElementById('p2p-host-btn').addEventListener('click', () => {
+        document.getElementById('p2p-host-panel').classList.remove('hidden');
+        document.getElementById('p2p-join-panel').classList.add('hidden');
+        document.getElementById('host-code-out').textContent = '----';
+        document.getElementById('p2p-status').textContent = 'Creating 4-digit room code...';
+        if (typeof Peer === 'undefined') {
+          document.getElementById('p2p-status').textContent = 'PeerJS failed to load. Check your internet connection.';
+          return;
+        }
+        P2P.host((code) => {
+          document.getElementById('host-code-out').textContent = code;
+        });
+      });
+
+      document.getElementById('p2p-join-btn').addEventListener('click', () => {
+        document.getElementById('p2p-join-panel').classList.remove('hidden');
+        document.getElementById('p2p-host-panel').classList.add('hidden');
+        document.getElementById('p2p-status').textContent = 'Enter the Host 4-digit code and tap Join Match.';
+        document.getElementById('join-code-in').focus();
+      });
+
+      document.getElementById('join-connect-btn').addEventListener('click', () => {
+        if (typeof Peer === 'undefined') {
+          showToast('PeerJS failed to load');
+          return;
+        }
+        const code = document.getElementById('join-code-in').value.trim();
+        P2P.join(code);
+      });
+
+      document.getElementById('copy-code-btn').addEventListener('click', () => {
+        const code = document.getElementById('host-code-out').textContent.trim();
+        if (code && code !== '----') copyText(code);
+      });
+
+      document.getElementById('mute-btn').addEventListener('click', () => {
+        AudioEngine.muted = !AudioEngine.muted;
+        ui.muteIcon.textContent = AudioEngine.muted ? '🔇' : '🔊';
+      });
+
+      const returnToMenu = () => {
+        P2P.reset();
+        state.mode = 'menu';
+        ui.hud.classList.add('hidden');
+        ui.controlsBar.classList.add('hidden');
+        ui.gameoverOverlay.classList.add('hidden');
+        ui.menuOverlay.classList.remove('hidden');
+      };
+      document.getElementById('menu-btn').addEventListener('click', returnToMenu);
+      document.getElementById('gameover-menu-btn').addEventListener('click', returnToMenu);
+
+      document.getElementById('rematch-btn').addEventListener('click', () => {
+        if (state.mode === 'p2p') {
+          P2P.send({ type: 'rematch' });
+        }
+        startMatch(state.mode);
+      });
+
+      // ============================================================
+      // 9. UPDATE & RENDER LOOP
+      // ============================================================
+      let lastTime = performance.now();
+
+      function update(dt) {
+        // Keyboard aiming
+        if (isLocalKicker() && (state.phase === 'aiming' || state.phase === 'charging')) {
+          const speed = 1.45;
+          if (keys['ArrowLeft'] || keys['KeyA']) state.aimX = Math.max(-1.15, state.aimX - speed * dt);
+          if (keys['ArrowRight'] || keys['KeyD']) state.aimX = Math.min(1.15, state.aimX + speed * dt);
+          if (keys['ArrowUp'] || keys['KeyW']) state.aimY = Math.min(1.18, state.aimY + speed * dt);
+          if (keys['ArrowDown'] || keys['KeyS']) state.aimY = Math.max(0.08, state.aimY - speed * dt);
+        }
+
+        // Power meter oscillation
+        if (state.charging) {
+          state.power += state.powerDir * 1.18 * dt;
+          if (state.power >= 1) { state.power = 1; state.powerDir = -1; }
+          if (state.power <= 0.2) { state.power = 0.2; state.powerDir = 1; }
+        }
+
+        // Ball flight physics
+        if (state.phase === 'shooting' && state.ball.active) {
+          const b = state.ball;
+          b.trail.push({ x: b.x, y: b.y, z: b.z });
+          if (b.trail.length > 18) b.trail.shift();
+
+          b.vx += b.curl * dt;
+          b.vy -= 1.65 * dt;
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          b.z += b.vz * dt;
+          b.spinAngle += (b.curl * 12 + 10) * dt;
+
+          if (b.z >= 1.0 && !b.hitOutcome) {
+            resolveBallAtGoal();
+          }
+        } else if (state.phase === 'result' && state.ball.active) {
+          const b = state.ball;
+          b.vy -= 1.8 * dt;
+          b.x += b.vx * dt * 0.4;
+          b.y = Math.max(0.06, b.y + b.vy * dt * 0.4);
+          b.z = Math.min(1.18, Math.max(0, b.z + b.vz * dt * 0.25));
+        }
+
+        // Keeper dive easing
+        if (state.keeper.diving) {
+          state.keeper.diveTimer += dt;
+          const lerp = Math.min(1, dt * 8.5);
+          state.keeper.x += (state.keeper.targetX - state.keeper.x) * lerp;
+          state.keeper.y += (state.keeper.targetY - state.keeper.y) * lerp;
+        }
+
+        // Result countdown
+        if (state.phase === 'result') {
+          state.resultTimer -= dt;
+          if (state.resultTimer <= 0) {
+            advanceTurnOrFinish();
+          }
+        }
+
+        // Decay screen shake & net ripple
+        if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 32);
+        if (state.netRipple > 0) state.netRipple = Math.max(0, state.netRipple - dt * 1.4);
+
+        // Update confetti
+        for (let i = state.confetti.length - 1; i >= 0; i--) {
+          const c = state.confetti[i];
+          c.x += c.vx * dt;
+          c.y += c.vy * dt;
+          c.vy += 420 * dt;
+          c.life -= dt;
+          if (c.life <= 0) state.confetti.splice(i, 1);
+        }
+      }
+
+      function drawStadium() {
+        const w = state.width;
+        const h = state.height;
+        const g = state.goalRect;
+
+        // Night sky gradient
+        const sky = ctx.createLinearGradient(0, 0, 0, g.bottom);
+        sky.addColorStop(0, '#091124');
+        sky.addColorStop(0.65, '#112240');
+        sky.addColorStop(1, '#1e3a5f');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, g.bottom + 8);
+
+        // Floodlight glows
+        const drawGlow = (gx, gy, r) => {
+          const rad = ctx.createRadialGradient(gx, gy, 4, gx, gy, r);
+          rad.addColorStop(0, 'rgba(255,255,235,0.42)');
+          rad.addColorStop(0.35, 'rgba(186,230,253,0.14)');
+          rad.addColorStop(1, 'rgba(15,23,42,0)');
+          ctx.fillStyle = rad;
+          ctx.beginPath();
+          ctx.arc(gx, gy, r, 0, Math.PI * 2);
+          ctx.fill();
+        };
+        drawGlow(w * 0.14, g.top * 0.35, Math.min(w, h) * 0.32);
+        drawGlow(w * 0.86, g.top * 0.35, Math.min(w, h) * 0.32);
+
+        // Crowd stands silhouette
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, g.bottom - g.h * 1.15, w, g.h * 1.15);
+
+        // Subtle crowd bokeh dots
+        for (let i = 0; i < 65; i++) {
+          const cx = ((i * 97) % 100) / 100 * w;
+          const cy = g.bottom - 14 - ((i * 53) % Math.max(20, Math.floor(g.h * 0.9)));
+          ctx.fillStyle = i % 3 === 0 ? 'rgba(250,204,21,0.16)' : i % 2 === 0 ? 'rgba(255,255,255,0.12)' : 'rgba(56,189,248,0.12)';
+          ctx.fillRect(cx, cy, 4, 4);
+        }
+
+        // Pitch turf
+        const turf = ctx.createLinearGradient(0, g.bottom, 0, h);
+        turf.addColorStop(0, '#166534');
+        turf.addColorStop(0.5, '#15803d');
+        turf.addColorStop(1, '#14532d');
+        ctx.fillStyle = turf;
+        ctx.fillRect(0, g.bottom, w, h - g.bottom);
+
+        // Alternating mown grass stripes
+        const stripes = 7;
+        for (let i = 0; i < stripes; i++) {
+          const y0 = g.bottom + (h - g.bottom) * (i / stripes);
+          const y1 = g.bottom + (h - g.bottom) * ((i + 1) / stripes);
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.05)';
+          ctx.fillRect(0, y0, w, y1 - y0);
+        }
+
+        // Goal line & perspective penalty box lines
+        ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, g.bottom);
+        ctx.lineTo(w, g.bottom);
+        ctx.stroke();
+
+        // Box sidelines converging
+        ctx.beginPath();
+        ctx.moveTo(g.left - g.w * 0.35, g.bottom);
+        ctx.lineTo(0, h * 0.96);
+        ctx.moveTo(g.right + g.w * 0.35, g.bottom);
+        ctx.lineTo(w, h * 0.96);
+        ctx.stroke();
+
+        // Penalty spot
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.beginPath();
+        ctx.ellipse(state.spot.x, state.spot.y + 8, 12, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function drawGoal() {
+        const g = state.goalRect;
+        const depth = g.h * 0.22;
+
+        // Net backdrop
+        ctx.fillStyle = 'rgba(255,255,255,0.06)';
+        ctx.fillRect(g.left, g.top, g.w, g.h);
+
+        // Net mesh with ripple
+        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+        ctx.lineWidth = 1.1;
+        const cols = 18;
+        const rows = 8;
+        const rx = g.left + (state.netRippleX * 0.5 + 0.5) * g.w;
+        const ry = g.bottom - state.netRippleY * g.h;
+
+        for (let i = 0; i <= cols; i++) {
+          const x = g.left + (g.w * i) / cols;
+          ctx.beginPath();
+          for (let j = 0; j <= rows; j++) {
+            const y = g.top + (g.h * j) / rows;
+            const d = Math.hypot(x - rx, y - ry);
+            const push = state.netRipple > 0 ? Math.max(0, 1 - d / (g.w * 0.35)) * state.netRipple * 18 : 0;
+            const px = x + (x > rx ? push * 0.4 : -push * 0.4);
+            const py = y - push * 0.5;
+            if (j === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        for (let j = 0; j <= rows; j++) {
+          const y = g.top + (g.h * j) / rows;
+          ctx.beginPath();
+          ctx.moveTo(g.left, y);
+          ctx.lineTo(g.right, y);
+          ctx.stroke();
+        }
+
+        // Goal frame shadow
+        ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+        ctx.lineWidth = 10;
+        ctx.strokeRect(g.left + 3, g.top + 3, g.w, g.h);
+
+        // Crisp white goalposts & crossbar
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 8;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(g.left, g.bottom);
+        ctx.lineTo(g.left, g.top);
+        ctx.lineTo(g.right, g.top);
+        ctx.lineTo(g.right, g.bottom);
+        ctx.stroke();
+
+        // Subtle inner back depth lines
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(g.left, g.top);
+        ctx.lineTo(g.left + depth * 0.5, g.top + depth * 0.35);
+        ctx.moveTo(g.right, g.top);
+        ctx.lineTo(g.right - depth * 0.5, g.top + depth * 0.35);
+        ctx.stroke();
+      }
+
+      function drawKeeper() {
+        const g = state.goalRect;
+        const kx = g.left + (state.keeper.x * 0.5 + 0.5) * g.w;
+        const ky = g.bottom - state.keeper.y * g.h * 0.75;
+        const h = g.h * 0.52;
+        const angle = state.keeper.diving ? state.keeper.diveDir * 0.65 : 0;
+
+        ctx.save();
+        ctx.translate(kx, ky);
+        ctx.rotate(angle);
+
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(0, 6, h * 0.35, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Legs
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = Math.max(7, h * 0.14);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-h * 0.14, -h * 0.35);
+        ctx.lineTo(-h * 0.2, 0);
+        ctx.moveTo(h * 0.14, -h * 0.35);
+        ctx.lineTo(h * 0.2, 0);
+        ctx.stroke();
+
+        // Jersey (bright neon orange/yellow keeper kit)
+        ctx.fillStyle = state.turnPlayer === 1 ? '#38bdf8' : '#f59e0b';
+        ctx.beginPath();
+        ctx.roundRect(-h * 0.24, -h * 0.8, h * 0.48, h * 0.5, 10);
+        ctx.fill();
+
+        // Arms / gloves outstretched
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = Math.max(6, h * 0.11);
+        ctx.beginPath();
+        ctx.moveTo(-h * 0.22, -h * 0.7);
+        ctx.lineTo(-h * 0.52, -h * 0.55);
+        ctx.moveTo(h * 0.22, -h * 0.7);
+        ctx.lineTo(h * 0.52, -h * 0.55);
+        ctx.stroke();
+
+        // Gloves
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(-h * 0.54, -h * 0.54, h * 0.09, 0, Math.PI * 2);
+        ctx.arc(h * 0.54, -h * 0.54, h * 0.09, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Head
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath();
+        ctx.arc(0, -h * 0.96, h * 0.17, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      function drawAimAndPower() {
+        if (!isLocalKicker() || (state.phase !== 'aiming' && state.phase !== 'charging')) return;
+        const g = state.goalRect;
+        const ax = g.left + (state.aimX * 0.5 + 0.5) * g.w;
+        const ay = g.bottom - state.aimY * g.h;
+
+        // Curved trajectory preview arc
+        ctx.save();
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(state.spot.x, state.spot.y);
+        const ctrlX = (state.spot.x + ax) / 2 - state.curl * g.w * 0.28;
+        const ctrlY = Math.min(state.spot.y, ay) - 35;
+        ctx.quadraticCurveTo(ctrlX, ctrlY, ax, ay);
+        ctx.stroke();
+        ctx.restore();
+
+        // Reticle
+        ctx.save();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(ax, ay, 18, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(ax - 24, ay); ctx.lineTo(ax - 10, ay);
+        ctx.moveTo(ax + 10, ay); ctx.lineTo(ax + 24, ay);
+        ctx.moveTo(ax, ay - 24); ctx.lineTo(ax, ay - 10);
+        ctx.moveTo(ax, ay + 10); ctx.lineTo(ax, ay + 24);
+        ctx.stroke();
+        ctx.restore();
+
+        // Vertical power meter next to spot
+        if (state.charging || state.power > 0.01) {
+          const mw = 14;
+          const mh = 110;
+          const mx = state.spot.x + 52;
+          const my = state.spot.y - mh + 12;
+
+          ctx.fillStyle = 'rgba(15,23,42,0.75)';
+          ctx.beginPath();
+          ctx.roundRect(mx, my, mw, mh, 7);
+          ctx.fill();
+
+          const fillH = mh * state.power;
+          const pColor = state.power > 0.92 ? '#ef4444' : state.power > 0.55 ? '#22c55e' : '#facc15';
+          ctx.fillStyle = pColor;
+          ctx.beginPath();
+          ctx.roundRect(mx + 2, my + mh - fillH + 2, mw - 4, Math.max(0, fillH - 4), 5);
+          ctx.fill();
+
+          ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(mx, my, mw, mh, 7);
+          ctx.stroke();
+        }
+      }
+
+      function drawBall() {
+        const b = state.ball;
+        // Trail
+        if (b.trail.length > 1) {
+          ctx.save();
+          ctx.lineCap = 'round';
+          for (let i = 1; i < b.trail.length; i++) {
+            const p0 = project(b.trail[i - 1].x, b.trail[i - 1].y, b.trail[i - 1].z);
+            const p1 = project(b.trail[i].x, b.trail[i].y, b.trail[i].z);
+            const alpha = (i / b.trail.length) * 0.45;
+            ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+            ctx.lineWidth = 14 * p1.scale * (i / b.trail.length);
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        const p = project(b.x, b.y, b.z);
+        const pg = project(b.x, 0, b.z);
+        const radius = Math.max(10, 24 * p.scale);
+
+        // Ground shadow
+        const shadowScale = Math.max(0.3, 1 - b.y * 0.55);
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(pg.x, pg.y + 4, radius * 1.1 * shadowScale, radius * 0.36 * shadowScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Football body
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(b.spinAngle);
+
+        const grad = ctx.createRadialGradient(-radius * 0.3, -radius * 0.3, radius * 0.1, 0, 0, radius);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.75, '#e2e8f0');
+        grad.addColorStop(1, '#94a3b8');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Classic pentagon patches
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(0, 0, radius * 0.34, 0, Math.PI * 2);
+        ctx.fill();
+        for (let i = 0; i < 5; i++) {
+          const a = (i * Math.PI * 2) / 5;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * radius * 0.72, Math.sin(a) * radius * 0.72, radius * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawConfetti() {
+        for (const c of state.confetti) {
+          ctx.fillStyle = c.color;
+          ctx.fillRect(c.x, c.y, c.size, c.size * 0.65);
+        }
+      }
+
+      function render() {
+        ctx.save();
+        if (state.shake > 0) {
+          ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
+        }
+        drawStadium();
+        drawGoal();
+        drawKeeper();
+        drawAimAndPower();
+        drawBall();
+        drawConfetti();
+        ctx.restore();
+      }
+
+      function loop(now) {
+        const dt = Math.min(0.05, (now - lastTime) / 1000);
+        lastTime = now;
+        update(dt);
+        render();
+        requestAnimationFrame(loop);
+      }
+
+      window.onload = () => {
+        resizeCanvas();
+        requestAnimationFrame(loop);
+      };
+    })();
+  </script>
+</body>
+</html>
+
+```
