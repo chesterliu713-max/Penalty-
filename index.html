@@ -185,7 +185,7 @@
         <div class="text-center mb-5">
           <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-3xl mb-2">⚽</div>
           <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">PENALTY SHOOTOUT</h1>
-          <p class="text-xs sm:text-sm text-slate-300 mt-1">Behind-the-kicker 2D • Curl • Manual Keeper • Serverless P2P</p>
+          <p class="text-xs sm:text-sm text-slate-300 mt-1">Behind-the-kicker 2D • Curl • Manual Keeper • P2P Multiplayer</p>
         </div>
 
         <!-- Difficulty Selector -->
@@ -203,7 +203,7 @@
             Play Solo vs CPU
           </button>
           <button id="open-p2p-btn" class="btn-secondary w-full rounded-2xl py-3.5 text-sm font-extrabold uppercase tracking-wider">
-            2-Player P2P (No Server)
+            2-Player P2P (No Setup)
           </button>
         </div>
 
@@ -220,7 +220,7 @@
         <div class="flex items-center justify-between mb-3">
           <div>
             <h2 class="text-lg sm:text-xl font-black text-white">P2P Direct Match</h2>
-            <p class="text-[11px] text-slate-300">Share a 4-digit code to play directly peer-to-peer.</p>
+            <p class="text-[11px] text-slate-300">Share a 4-digit code to play peer-to-peer. No server setup needed; uses PeerJS signaling.</p>
           </div>
           <button id="p2p-close-btn" class="btn-ghost rounded-xl px-3 py-1.5 text-xs font-bold">Back</button>
         </div>
@@ -629,7 +629,6 @@
 
           const tryCreate = (attemptsLeft) => {
             const code = this.genCode();
-            onCodeReady(code);
             statusEl.textContent = `Registering room ${code} with signaling server...`;
 
             const peer = new Peer(this.prefix + code, {
@@ -641,15 +640,17 @@
               config: this.rtcConfig
             });
             this.peer = peer;
+            let hasOpened = false;
 
             const timeout = setTimeout(() => {
               if (!peer.open) {
-                statusEl.textContent = 'Signaling server timed out. Try opening the file directly in a browser tab or check your network.';
+                statusEl.textContent = 'Could not reach the hosted signaling service. No room was created; please try again later.';
                 try { peer.destroy(); } catch (e) {}
               }
             }, 8000);
 
             peer.on('open', () => {
+              hasOpened = true;
               clearTimeout(timeout);
               onCodeReady(code);
               statusEl.textContent = 'Share this 4-digit code with Player 2 to start!';
@@ -658,7 +659,7 @@
               this.setupConn(conn);
             });
             peer.on('disconnected', () => {
-              if (!this.connected && !peer.destroyed) {
+              if (hasOpened && !this.connected && !peer.destroyed) {
                 statusEl.textContent = `Reconnecting room ${code}...`;
                 try { peer.reconnect(); } catch (e) {}
               }
@@ -668,9 +669,11 @@
               if (err.type === 'unavailable-id' && attemptsLeft > 0) {
                 peer.destroy();
                 tryCreate(attemptsLeft - 1);
-              } else if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed') {
-                statusEl.textContent = `Signal server busy for room ${code}. Reconnecting...`;
-                try { if (!peer.destroyed) peer.reconnect(); } catch (e) {}
+              } else if (err.type === 'network' && !hasOpened) {
+                statusEl.textContent = 'Could not reach the hosted signaling service. No room was created; please try again later.';
+                try { peer.destroy(); } catch (e) {}
+              } else if (err.type === 'network') {
+                statusEl.textContent = `Lost connection to the signaling service for room ${code}. Reconnecting...`;
               } else {
                 statusEl.textContent = 'Connection error: ' + (err.message || err.type || 'Unable to reach PeerJS server.');
               }
@@ -701,15 +704,17 @@
             config: this.rtcConfig
           });
           this.peer = peer;
+          let hasOpened = false;
 
           this.joinTimeout = setTimeout(() => {
             if (!this.connected) {
-              statusEl.textContent = 'Timed out connecting to room ' + cleanCode + '. Try opening the hosted URL outside Google Sites or check the code.';
+              statusEl.textContent = 'Timed out connecting to room ' + cleanCode + '. Check the code and try again.';
               try { peer.destroy(); } catch (e) {}
             }
           }, 15000);
 
           peer.on('open', () => {
+            hasOpened = true;
             const conn = peer.connect(this.prefix + cleanCode, {
               reliable: true,
               serialization: 'json'
@@ -717,15 +722,23 @@
             this.setupConn(conn);
           });
           peer.on('disconnected', () => {
-            if (!this.connected && !peer.destroyed) {
+            if (hasOpened && !this.connected && !peer.destroyed) {
               statusEl.textContent = `Reconnecting to room ${cleanCode}...`;
               try { peer.reconnect(); } catch (e) {}
             }
           });
           peer.on('error', (err) => {
-            if (err.type === 'network' || err.type === 'server-error' || err.type === 'socket-error' || err.type === 'socket-closed') {
-              statusEl.textContent = `Reconnecting to room ${cleanCode}...`;
-              try { if (!peer.destroyed) peer.reconnect(); } catch (e) {}
+            if (err.type === 'network' && !hasOpened) {
+              if (this.joinTimeout) {
+                clearTimeout(this.joinTimeout);
+                this.joinTimeout = null;
+              }
+              statusEl.textContent = 'Could not reach the hosted signaling service. Please try again later.';
+              try { peer.destroy(); } catch (e) {}
+              return;
+            }
+            if (err.type === 'network') {
+              statusEl.textContent = `Lost connection to the signaling service. Reconnecting to room ${cleanCode}...`;
               return;
             }
             if (this.joinTimeout) {
