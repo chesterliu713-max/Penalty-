@@ -9,6 +9,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
+    base: "/Penalty-/",
     define: {
       "import.meta.env.VITE_NEON_AUTH_URL": JSON.stringify(authUrl),
     },
