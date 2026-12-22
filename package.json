@@ -1,0 +1,13 @@
+{
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@neon/config": "^1.18.2",
+    "@neon/env": "^2.1.31",
+    "@neon/neon-js": "^0.10.3",
+    "vite": "^8.4.5"
+  }
+}

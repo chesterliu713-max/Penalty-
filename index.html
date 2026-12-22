@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -181,12 +180,38 @@
 
     <!-- Main Menu Overlay -->
     <div id="menu-overlay" class="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm">
-      <div class="glass rounded-3xl w-full max-w-md p-6 sm:p-7 shadow-2xl border border-white/15">
+      <div class="glass rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto p-6 sm:p-7 shadow-2xl border border-white/15">
         <div class="text-center mb-5">
           <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-400/30 text-3xl mb-2">⚽</div>
           <h1 class="text-2xl sm:text-3xl font-black tracking-tight text-white">PENALTY SHOOTOUT</h1>
           <p class="text-xs sm:text-sm text-slate-300 mt-1">Behind-the-kicker 2D • Curl • Manual Keeper • P2P Multiplayer</p>
         </div>
+
+        <section class="mb-4 rounded-2xl border border-white/10 bg-slate-950/45 p-3" aria-labelledby="account-title">
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <div>
+              <h2 id="account-title" class="text-xs font-extrabold uppercase tracking-wider text-white">Player account</h2>
+              <p id="auth-account-status" class="mt-1 text-[11px] text-slate-300" aria-live="polite">Checking your account...</p>
+            </div>
+            <button id="auth-mode-toggle" type="button" class="text-[11px] font-bold text-emerald-300 underline underline-offset-2" disabled>
+              Sign in
+            </button>
+          </div>
+          <form id="auth-form" class="flex flex-col gap-2">
+            <label class="sr-only" for="auth-email">Email address</label>
+            <input id="auth-email" name="email" type="email" autocomplete="email" required placeholder="Email address" class="w-full rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none" />
+            <label class="sr-only" for="auth-password">Password</label>
+            <input id="auth-password" name="password" type="password" autocomplete="new-password" minlength="8" required placeholder="Password (at least 8 characters)" class="w-full rounded-xl border border-white/15 bg-slate-900/90 px-3 py-2 text-sm text-white placeholder:text-slate-400 focus:border-emerald-400 focus:outline-none" />
+            <button id="auth-submit" type="submit" class="btn-primary w-full rounded-xl py-2.5 text-xs font-extrabold uppercase tracking-wider" disabled>
+              Create account
+            </button>
+          </form>
+          <div id="auth-signed-in" class="hidden flex-wrap items-center justify-between gap-2">
+            <span id="auth-user-email" class="break-all text-xs font-semibold text-emerald-200"></span>
+            <button id="auth-sign-out" type="button" class="btn-ghost rounded-lg px-3 py-1.5 text-xs font-bold">Sign out</button>
+          </div>
+          <p id="auth-message" class="hidden mt-2 text-xs" role="status" aria-live="polite"></p>
+        </section>
 
         <!-- Difficulty Selector -->
         <div class="mb-4">
@@ -274,6 +299,7 @@
     <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-50 glass rounded-full px-4 py-2 text-xs font-bold text-white shadow-xl"></div>
   </div>
 
+  <script type="module" src="/auth.js"></script>
   <script>
     (() => {
       // ============================================================
@@ -1807,5 +1833,3 @@
   </script>
 </body>
 </html>
-
-```
