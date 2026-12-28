@@ -1,6 +1,5 @@
-import { createAuthClient } from "@neon/neon-js/auth";
+import { supabase } from "./supabase.js";
 
-export const authClient = createAuthClient(import.meta.env.VITE_NEON_AUTH_URL);
 const authForm = document.getElementById("auth-form");
 const authEmail = document.getElementById("auth-email");
 const authPassword = document.getElementById("auth-password");
@@ -62,29 +61,29 @@ authForm.addEventListener("submit", async (event) => {
 
   try {
     if (isSignUp) {
-      await authClient.signUp.email({
-        name: email.split("@")[0] || "Player",
+      const { data, error } = await supabase.auth.signUp({
         email,
         password,
+        options: { data: { name: email.split("@")[0] || "Player" } },
       });
-    } else {
-      await authClient.signIn.email({ email, password });
-    }
-    authPassword.value = "";
+      if (error) throw error;
+      authPassword.value = "";
 
-    const { data } = await authClient.getSession();
-    if (data?.user) {
+      if (!data.session) {
+        showMessage("Account created. Check your email to verify it before signing in.");
+        return;
+      }
+
       renderUser(data.user);
-      showMessage(isSignUp ? "Account created and signed in." : "Signed in.");
+      showMessage("Account created and signed in.");
       return;
     }
 
-    if (isSignUp) {
-      showMessage("Account created. Check your email to verify it before signing in.");
-      return;
-    }
-
-    throw new Error("Sign-in completed, but no active session was returned.");
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    authPassword.value = "";
+    renderUser(data.user);
+    showMessage("Signed in.");
   } catch (error) {
     showMessage(error instanceof Error ? error.message : "Unable to complete sign-in.", true);
   } finally {
@@ -99,7 +98,8 @@ authSignOut.addEventListener("click", async () => {
   showMessage("");
 
   try {
-    await authClient.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
     renderUser(null);
     showMessage("Signed out.");
   } catch (error) {
@@ -110,10 +110,12 @@ authSignOut.addEventListener("click", async () => {
 });
 
 try {
-  const { data } = await authClient.getSession();
-  renderUser(data?.user ?? null);
-  authSubmit.disabled = Boolean(data?.user);
-  authModeToggle.disabled = Boolean(data?.user);
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  const user = data.session?.user ?? null;
+  renderUser(user);
+  authSubmit.disabled = Boolean(user);
+  authModeToggle.disabled = Boolean(user);
 } catch (error) {
   renderUser(null);
   authSubmit.disabled = false;

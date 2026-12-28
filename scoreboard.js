@@ -1,6 +1,5 @@
-import { authClient } from "./auth.js";
+import { supabase } from "./supabase.js";
 
-const apiUrl = import.meta.env.VITE_LEADERBOARD_API_URL;
 const usernameForm = document.getElementById("username-form");
 const usernameInput = document.getElementById("username-input");
 const usernameSubmit = document.getElementById("username-submit");
@@ -17,21 +16,34 @@ const modeFilter = document.getElementById("leaderboard-mode");
 let profile = null;
 let signedIn = false;
 
-export async function apiRequest(path, options = {}) {
-  const { data, error } = await authClient.token();
-  if (error || !data?.token) throw new Error("Sign in to use ranked play.");
+async function rpc(name, args = {}) {
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) throw new Error(error.message || "The leaderboard request failed.");
+  return data;
+}
 
-  const response = await fetch(`${apiUrl}${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${data.token}`,
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...options.headers,
-    },
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "The leaderboard request failed.");
-  return result;
+export function createMatch(mode, cpuLevel = null) {
+  return rpc("create_match", { p_mode: mode, p_cpu_level: cpuLevel });
+}
+
+export function joinRoom(code) {
+  return rpc("join_room", { p_code: code });
+}
+
+export function getMatch(matchId) {
+  return rpc("get_match", { p_match_id: matchId });
+}
+
+export function submitMatchAction(matchId, type, action) {
+  return rpc("submit_action", { p_match_id: matchId, p_type: type, p_action: action });
+}
+
+export function requestRematch(matchId) {
+  return rpc("request_rematch", { p_match_id: matchId });
+}
+
+export function cancelMatch(matchId) {
+  return rpc("cancel_match", { p_match_id: matchId });
 }
 
 function showUsernameStatus(message, isError = false) {
@@ -54,14 +66,15 @@ function renderProfile(nextProfile) {
 
 export async function getProfile() {
   if (!signedIn) return null;
-  const result = await apiRequest("/profile");
+  const result = await rpc("get_profile");
   renderProfile(result.profile);
   return result.profile;
 }
 
 async function loadProfileForSession() {
   try {
-    signedIn = Boolean((await authClient.getSession()).data?.user);
+    const { data } = await supabase.auth.getSession();
+    signedIn = Boolean(data.session?.user);
     if (!signedIn) {
       renderProfile(null);
       showUsernameStatus("");
@@ -139,13 +152,10 @@ export async function loadLeaderboard() {
         : "Sign in and choose a username to view ranked results.";
       return;
     }
-    const query = new URLSearchParams({
-      period: periodFilter.value,
-      mode: modeFilter.value,
-    });
+    const args = { p_period: periodFilter.value, p_mode: modeFilter.value };
     const [board, history] = await Promise.all([
-      apiRequest(`/leaderboard?${query}`),
-      apiRequest(`/matches?${query}`),
+      rpc("get_leaderboard", args),
+      rpc("get_match_history", args),
     ]);
     leaderboardMessage.textContent = `${board.players.length} ranked player${board.players.length === 1 ? "" : "s"}`;
     renderPlayers(board.players);
@@ -160,10 +170,7 @@ usernameForm.addEventListener("submit", async (event) => {
   usernameSubmit.disabled = true;
   showUsernameStatus("");
   try {
-    const result = await apiRequest("/profile", {
-      method: "POST",
-      body: JSON.stringify({ username: usernameInput.value.trim() }),
-    });
+    const result = await rpc("create_profile", { p_username: usernameInput.value.trim() });
     renderProfile(result.profile);
     showUsernameStatus("Username saved. It cannot be changed.", false);
   } catch (error) {

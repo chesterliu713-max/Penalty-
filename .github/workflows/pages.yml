@@ -14,9 +14,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      NEON_AUTH_BASE_URL: ${{ vars.NEON_AUTH_BASE_URL }}
-      NEON_BRANCH_ID: ${{ vars.NEON_BRANCH_ID }}
-      NEON_FUNCTION_HOST_SUFFIX: ${{ vars.NEON_FUNCTION_HOST_SUFFIX }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

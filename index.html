@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Penalty Shootout 2D — Solo & P2P</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
   <style>
     * {
@@ -240,7 +239,7 @@
             Play Solo vs CPU
           </button>
           <button id="open-p2p-btn" class="btn-secondary w-full rounded-2xl py-3.5 text-sm font-extrabold uppercase tracking-wider">
-            2-Player P2P (No Setup)
+            2-Player Online Match
           </button>
         </div>
 
@@ -294,13 +293,13 @@
       </section>
     </div>
 
-    <!-- Serverless WebRTC P2P Lobby Modal -->
+    <!-- Realtime Online Lobby Modal -->
     <div id="p2p-overlay" class="hidden fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
       <div class="glass rounded-3xl w-full max-w-md p-5 sm:p-6 shadow-2xl border border-white/15 max-h-[92vh] overflow-y-auto">
         <div class="flex items-center justify-between mb-3">
           <div>
-            <h2 class="text-lg sm:text-xl font-black text-white">P2P Direct Match</h2>
-            <p class="text-[11px] text-slate-300">Share a 4-digit room code. Ranked actions and results are validated by the game server.</p>
+            <h2 class="text-lg sm:text-xl font-black text-white">Online 1v1 Match</h2>
+            <p class="text-[11px] text-slate-300">Share a 4-digit room code. Ranked actions and results are validated by the server and synced in realtime.</p>
           </div>
           <button id="p2p-close-btn" class="btn-ghost rounded-xl px-3 py-1.5 text-xs font-bold">Back</button>
         </div>
@@ -356,7 +355,16 @@
 
   <script type="module" src="/auth.js"></script>
   <script type="module">
-    import { apiRequest, getProfile } from './scoreboard.js';
+    import { supabase } from './supabase.js';
+    import {
+      getProfile,
+      createMatch,
+      getMatch,
+      joinRoom,
+      submitMatchAction,
+      requestRematch,
+      cancelMatch,
+    } from './scoreboard.js';
     (() => {
       // ============================================================
       // 1. CANVAS & DOM REFERENCES
@@ -418,6 +426,7 @@
         serverRatingChange: null,
         serverPollTimer: null,
         serverPollInFlight: false,
+        serverPollQueued: false,
         pendingMatchWaitId: null,
 
         // Layout metrics (set in resizeCanvas)
@@ -646,320 +655,152 @@
       }
 
       // ============================================================
-      // 5. P2P MULTIPLAYER (4-Digit Room Codes via PeerJS)
+      // 5. ONLINE MULTIPLAYER (Realtime rooms via Supabase)
       // ============================================================
+      let rematchRequestInFlight = false;
+
       const P2P = {
-        peer: null,
-        conn: null,
-        connected: false,
-        joinTimeout: null,
-        reconnectTimer: null,
-        reconnectAttempts: 0,
-        maxReconnectAttempts: 4,
-        prefix: 'penalty2d-room-',
-        rtcConfig: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:global.stun.twilio.com:3478' },
-            {
-              urls: 'turn:openrelay.metered.ca:80',
-              username: 'openrelayproject',
-              credential: 'openrelayproject'
-            },
-            {
-              urls: 'turn:openrelay.metered.ca:443',
-              username: 'openrelayproject',
-              credential: 'openrelayproject'
-            },
-            {
-              urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-              username: 'openrelayproject',
-              credential: 'openrelayproject'
-            }
-          ]
-        },
+        channel: null,
+        channelMatchId: null,
 
-        genCode() {
-          return String(Math.floor(1000 + Math.random() * 9000));
-        },
-        setupConn(conn) {
-          this.conn = conn;
-          conn.on('open', () => {
-            this.connected = true;
-            if (this.joinTimeout) {
-              clearTimeout(this.joinTimeout);
-              this.joinTimeout = null;
-            }
-            document.getElementById('p2p-status').textContent = 'Connected! Launching match...';
-            if (state.isHost) {
-              void createPeerMatch();
-            } else {
-              document.getElementById('p2p-status').textContent = 'Connected. Waiting for the host to start a ranked match...';
-            }
-          });
-          conn.on('data', (msg) => {
-            if (msg && typeof msg === 'object') {
-              handlePeerMessage(msg);
-            }
-          });
-          conn.on('close', () => {
-            this.connected = false;
-            showToast('Peer disconnected');
-          });
-          conn.on('error', () => {
-            this.connected = false;
-          });
-        },
-        send(msg) {
-          if (this.conn && this.conn.open) {
-            this.conn.send(msg);
+        reset() {
+          if (state.pendingMatchWaitId) {
+            const waitingId = state.pendingMatchWaitId;
+            state.pendingMatchWaitId = null;
+            void cancelMatch(waitingId).catch(() => {});
           }
-        },
-        clearReconnect() {
-          if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
+          if (state.serverPollTimer) {
+            clearInterval(state.serverPollTimer);
+            state.serverPollTimer = null;
           }
-          this.reconnectAttempts = 0;
+          state.serverPollInFlight = false;
+          state.serverPollQueued = false;
+          this.unsubscribe();
         },
-        scheduleReconnect(peer, statusEl, message, onFailure) {
-          if (this.reconnectTimer || peer !== this.peer || peer.destroyed || this.connected) return;
-          if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-            this.clearReconnect();
-            onFailure();
-            return;
+        unsubscribe() {
+          if (this.channel) {
+            void supabase.removeChannel(this.channel);
+            this.channel = null;
           }
-
-          const attempt = ++this.reconnectAttempts;
-          const delay = Math.min(1000 * (2 ** (attempt - 1)), 8000);
-          statusEl.textContent = `${message} (${attempt}/${this.maxReconnectAttempts})...`;
-          this.reconnectTimer = setTimeout(() => {
-            this.reconnectTimer = null;
-            if (peer !== this.peer || peer.destroyed || !peer.disconnected) return;
-            try {
-              peer.reconnect();
-            } catch (error) {
-              console.error('Could not reconnect to PeerJS signaling service:', error);
-              this.clearReconnect();
-              onFailure();
-            }
-          }, delay);
+          this.channelMatchId = null;
         },
-        host(onCodeReady) {
+        watch(matchId) {
+          if (!matchId || this.channelMatchId === matchId) return;
+          this.unsubscribe();
+          this.channelMatchId = matchId;
+          this.channel = supabase
+            .channel(`ranked-match-${matchId}`)
+            .on(
+              'postgres_changes',
+              { event: 'UPDATE', schema: 'public', table: 'ranked_matches', filter: `id=eq.${matchId}` },
+              () => { void refreshServerMatch(matchId); }
+            )
+            .subscribe((status) => {
+              if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+                console.warn('Realtime match channel issue:', status);
+              }
+            });
+        },
+        startFallbackPolling(matchId) {
+          if (state.serverPollTimer) clearInterval(state.serverPollTimer);
+          state.serverPollTimer = setInterval(() => {
+            void refreshServerMatch(matchId);
+          }, 2000);
+        },
+        async host(onCodeReady) {
           this.reset();
           state.isHost = true;
           state.localPlayer = 1;
-
           const statusEl = document.getElementById('p2p-status');
-
-          const tryCreate = (attemptsLeft) => {
-            const code = this.genCode();
-            statusEl.textContent = `Registering room ${code} with signaling server...`;
-
-            const peer = new Peer(this.prefix + code, {
-              host: '0.peerjs.com',
-              port: 443,
-              path: '/',
-              secure: true,
-              debug: 1,
-              config: this.rtcConfig
-            });
-            this.peer = peer;
-            let hasOpened = false;
-
-            const timeout = setTimeout(() => {
-              if (!peer.open) {
-                statusEl.textContent = 'Could not reach the hosted signaling service. No room was created; please try again later.';
-                try { peer.destroy(); } catch (e) {}
-              }
-            }, 8000);
-
-            peer.on('open', () => {
-              hasOpened = true;
-              this.clearReconnect();
-              clearTimeout(timeout);
-              onCodeReady(code);
-              statusEl.textContent = 'Share this 4-digit code with Player 2 to start!';
-            });
-            peer.on('connection', (conn) => {
-              this.setupConn(conn);
-            });
-            peer.on('disconnected', () => {
-              if (hasOpened && !this.connected && !peer.destroyed) {
-                this.scheduleReconnect(peer, statusEl, `Reconnecting room ${code}`, () => {
-                  statusEl.textContent = 'Could not restore the signaling connection. This room is offline; host again to get a new code.';
-                  document.getElementById('host-code-out').textContent = '----';
-                  try { peer.destroy(); } catch (e) {}
-                });
-              }
-            });
-            peer.on('error', (err) => {
-              clearTimeout(timeout);
-              if (err.type === 'unavailable-id' && attemptsLeft > 0) {
-                peer.destroy();
-                tryCreate(attemptsLeft - 1);
-              } else if (err.type === 'network' && !hasOpened) {
-                statusEl.textContent = 'Could not reach the hosted signaling service. No room was created; please try again later.';
-                try { peer.destroy(); } catch (e) {}
-              } else if (err.type === 'network') {
-                statusEl.textContent = `Lost connection to the signaling service for room ${code}. Reconnecting...`;
-              } else {
-                statusEl.textContent = 'Connection error: ' + (err.message || err.type || 'Unable to reach PeerJS server.');
-              }
-            });
-          };
-
-          tryCreate(5);
+          statusEl.textContent = 'Creating 4-digit room code...';
+          try {
+            const match = await createMatch('p2p');
+            state.serverMatchId = match.id;
+            state.pendingMatchWaitId = match.id;
+            this.watch(match.id);
+            this.startFallbackPolling(match.id);
+            onCodeReady(match.roomCode);
+            statusEl.textContent = 'Share this 4-digit code with Player 2 to start!';
+          } catch (error) {
+            statusEl.textContent = error instanceof Error ? error.message : 'Could not create a room.';
+          }
         },
-        join(code) {
+        async join(code) {
           this.reset();
           state.isHost = false;
           state.localPlayer = 2;
-
           const statusEl = document.getElementById('p2p-status');
           const cleanCode = code.replace(/\D/g, '').slice(0, 4);
           if (cleanCode.length !== 4) {
             showToast('Please enter a 4-digit code');
             return;
           }
-
           statusEl.textContent = `Connecting to room ${cleanCode}...`;
-          const peer = new Peer({
-            host: '0.peerjs.com',
-            port: 443,
-            path: '/',
-            secure: true,
-            debug: 1,
-            config: this.rtcConfig
-          });
-          this.peer = peer;
-          let hasOpened = false;
-
-          this.joinTimeout = setTimeout(() => {
-            if (!this.connected) {
-              statusEl.textContent = 'Timed out connecting to room ' + cleanCode + '. Check the code and try again.';
-              try { peer.destroy(); } catch (e) {}
-            }
-          }, 15000);
-
-          peer.on('open', () => {
-            hasOpened = true;
-            this.clearReconnect();
-            const conn = peer.connect(this.prefix + cleanCode, {
-              reliable: true,
-              serialization: 'json'
-            });
-            this.setupConn(conn);
-          });
-          peer.on('disconnected', () => {
-            if (hasOpened && !this.connected && !peer.destroyed) {
-              this.scheduleReconnect(peer, statusEl, `Reconnecting to room ${cleanCode}`, () => {
-                if (this.joinTimeout) {
-                  clearTimeout(this.joinTimeout);
-                  this.joinTimeout = null;
-                }
-                statusEl.textContent = 'Could not restore the signaling connection. Please try joining again later.';
-                try { peer.destroy(); } catch (e) {}
-              });
-            }
-          });
-          peer.on('error', (err) => {
-            if (err.type === 'network' && !hasOpened) {
-              if (this.joinTimeout) {
-                clearTimeout(this.joinTimeout);
-                this.joinTimeout = null;
-              }
-              statusEl.textContent = 'Could not reach the hosted signaling service. Please try again later.';
-              try { peer.destroy(); } catch (e) {}
-              return;
-            }
-            if (err.type === 'network') {
-              statusEl.textContent = `Lost connection to the signaling service. Reconnecting to room ${cleanCode}...`;
-              return;
-            }
-            if (this.joinTimeout) {
-              clearTimeout(this.joinTimeout);
-              this.joinTimeout = null;
-            }
-            statusEl.textContent = 'Could not join room ' + cleanCode + ': ' + (err.message || err.type || 'Check the code and try again.');
-          });
-        },
-        reset() {
-          this.connected = false;
-          this.clearReconnect();
-          if (this.joinTimeout) {
-            clearTimeout(this.joinTimeout);
-            this.joinTimeout = null;
-          }
-          if (this.conn) { try { this.conn.close(); } catch (e) {} }
-          if (this.peer) { try { this.peer.destroy(); } catch (e) {} }
-          this.conn = null;
-          this.peer = null;
-        }
-      };
-
-      async function handlePeerMessage(msg) {
-        if (msg.type === 'ranked-invite' && !state.isHost && typeof msg.matchId === 'string') {
           try {
-            const match = await apiRequest(`/matches/${encodeURIComponent(msg.matchId)}/join`, {
-              method: 'POST',
-            });
+            const match = await joinRoom(cleanCode);
             state.localPlayer = 2;
             state.serverMatchId = match.id;
             startMatch('p2p', match);
           } catch (error) {
-            showToast(error instanceof Error ? error.message : 'Unable to join ranked match');
-            document.getElementById('p2p-status').textContent =
-              error instanceof Error ? error.message : 'Unable to join ranked match.';
-            ui.p2pOverlay.classList.remove('hidden');
+            statusEl.textContent = error instanceof Error ? error.message : 'Unable to join room.';
           }
-        } else if (msg.type === 'ranked-rematch-request' && state.isHost) {
-          void createPeerMatch();
+        }
+      };
+
+      function handleMatchSnapshot(snapshot) {
+        if (!snapshot || !snapshot.id) return;
+        if (state.pendingMatchWaitId === snapshot.id) {
+          if (snapshot.status === 'active') {
+            state.pendingMatchWaitId = null;
+            startMatch('p2p', snapshot);
+          } else if (snapshot.status === 'finished') {
+            P2P.reset();
+            showToast('That match is no longer available.');
+            document.getElementById('p2p-status').textContent = 'That room is no longer available. Host a new room to play.';
+            document.getElementById('host-code-out').textContent = '----';
+            ui.p2pOverlay.classList.remove('hidden');
+            ui.menuOverlay.classList.add('hidden');
+          }
+          return;
+        }
+        if (snapshot.id !== state.serverMatchId) return;
+        if (snapshot.rematchMatchId && state.phase === 'gameover') {
+          void enterRematch(snapshot);
+          return;
+        }
+        applyServerSnapshot(snapshot);
+      }
+
+      async function enterRematch(oldMatch) {
+        if (rematchRequestInFlight) return;
+        rematchRequestInFlight = true;
+        try {
+          const nextMatch = await requestRematch(oldMatch.id);
+          if (state.serverMatchId !== oldMatch.id) return;
+          startMatch('p2p', nextMatch);
+        } catch (error) {
+          console.error('Could not start rematch:', error);
+        } finally {
+          rematchRequestInFlight = false;
         }
       }
 
-      async function createPeerMatch() {
-        if (!P2P.conn || !P2P.conn.open) return;
+      async function requestP2PRematch() {
+        if (!state.serverMatchId) return;
+        rematchRequestInFlight = true;
         try {
-          const match = await apiRequest('/matches', {
-            method: 'POST',
-            body: JSON.stringify({ mode: 'p2p' })
-          });
-          state.serverMatchId = match.id;
-          state.pendingMatchWaitId = match.id;
-          state.localPlayer = 1;
-          P2P.send({ type: 'ranked-invite', matchId: match.id });
-          document.getElementById('p2p-status').textContent = 'Waiting for the other signed-in player to join...';
-          for (let attempt = 0; attempt < 120 && state.pendingMatchWaitId === match.id; attempt++) {
-            await new Promise((resolve) => setTimeout(resolve, 1000));
-            const latest = await apiRequest(`/matches/${encodeURIComponent(match.id)}`);
-            if (latest.status === 'active') {
-              state.pendingMatchWaitId = null;
-              startMatch('p2p', latest);
-              return;
-            }
-            if (latest.status === 'finished') {
-              throw new Error('That match is no longer available.');
-            }
-          }
-          if (state.pendingMatchWaitId === match.id) {
-            state.pendingMatchWaitId = null;
-            showToast('No player joined. Please host a new room.');
-          }
+          const nextMatch = await requestRematch(state.serverMatchId);
+          startMatch('p2p', nextMatch);
         } catch (error) {
-          state.pendingMatchWaitId = null;
-          showToast(error instanceof Error ? error.message : 'Unable to create ranked match');
-          ui.p2pOverlay.classList.remove('hidden');
+          showToast(error instanceof Error ? error.message : 'Unable to start a rematch');
+        } finally {
+          rematchRequestInFlight = false;
         }
       }
 
       async function startSoloMatch() {
         try {
-          const match = await apiRequest('/matches', {
-            method: 'POST',
-            body: JSON.stringify({ mode: 'solo', cpuLevel: state.difficulty })
-          });
+          const match = await createMatch('solo', state.difficulty);
           startMatch('solo', match);
         } catch (error) {
           showToast(error instanceof Error ? error.message : 'Unable to start ranked match');
@@ -972,10 +813,7 @@
           return;
         }
         try {
-          const snapshot = await apiRequest(
-            `/matches/${encodeURIComponent(state.serverMatchId)}/action`,
-            { method: 'POST', body: JSON.stringify({ type, action }) }
-          );
+          const snapshot = await submitMatchAction(state.serverMatchId, type, action);
           applyServerSnapshot(snapshot);
         } catch (error) {
           state.phase = 'aiming';
@@ -984,17 +822,25 @@
         }
       }
 
-      async function pollServerMatch() {
-        if (!state.serverMatchId || state.serverPollInFlight || state.phase === 'menu') return;
+      async function refreshServerMatch(matchId) {
+        if (!matchId) return;
+        if (state.serverPollInFlight) {
+          state.serverPollQueued = true;
+          return;
+        }
         state.serverPollInFlight = true;
         try {
-          const snapshot = await apiRequest(`/matches/${encodeURIComponent(state.serverMatchId)}`);
-          applyServerSnapshot(snapshot);
+          const snapshot = await getMatch(matchId);
+          handleMatchSnapshot(snapshot);
         } catch (error) {
           console.error('Could not refresh the ranked match:', error);
-          showToast(error instanceof Error ? error.message : 'Connection to the match server was lost');
         } finally {
           state.serverPollInFlight = false;
+          if (state.serverPollQueued) {
+            state.serverPollQueued = false;
+            const nextId = state.serverMatchId || state.pendingMatchWaitId;
+            if (nextId) void refreshServerMatch(nextId);
+          }
         }
       }
 
@@ -1042,6 +888,7 @@
         state.confetti = [];
 
         ui.menuOverlay.classList.add('hidden');
+        ui.p2pOverlay.classList.add('hidden');
         ui.gameoverOverlay.classList.add('hidden');
         ui.hud.classList.remove('hidden');
         ui.controlsBar.classList.remove('hidden');
@@ -1055,8 +902,9 @@
         }
 
         beginTurn();
-        if (state.serverMatchId) {
-          state.serverPollTimer = setInterval(() => void pollServerMatch(), 500);
+        if (mode === 'p2p' && state.serverMatchId) {
+          P2P.watch(state.serverMatchId);
+          P2P.startFallbackPolling(state.serverMatchId);
         }
       }
 
@@ -1317,8 +1165,6 @@
 
       function finishMatch() {
         state.phase = 'gameover';
-        if (state.serverPollTimer) clearInterval(state.serverPollTimer);
-        state.serverPollTimer = null;
         const s1 = state.scores[0];
         const s2 = state.scores[1];
         const iWon = (state.localPlayer === 1 && s1 > s2) || (state.localPlayer === 2 && s2 > s1);
@@ -1489,6 +1335,7 @@
       });
 
       document.getElementById('p2p-close-btn').addEventListener('click', () => {
+        P2P.reset();
         ui.p2pOverlay.classList.add('hidden');
         ui.menuOverlay.classList.remove('hidden');
       });
@@ -1498,11 +1345,7 @@
         document.getElementById('p2p-join-panel').classList.add('hidden');
         document.getElementById('host-code-out').textContent = '----';
         document.getElementById('p2p-status').textContent = 'Creating 4-digit room code...';
-        if (typeof Peer === 'undefined') {
-          document.getElementById('p2p-status').textContent = 'PeerJS failed to load. Check your internet connection.';
-          return;
-        }
-        P2P.host((code) => {
+        void P2P.host((code) => {
           document.getElementById('host-code-out').textContent = code;
         });
       });
@@ -1515,12 +1358,8 @@
       });
 
       document.getElementById('join-connect-btn').addEventListener('click', () => {
-        if (typeof Peer === 'undefined') {
-          showToast('PeerJS failed to load');
-          return;
-        }
         const code = document.getElementById('join-code-in').value.trim();
-        P2P.join(code);
+        void P2P.join(code);
       });
 
       document.getElementById('copy-code-btn').addEventListener('click', () => {
@@ -1535,8 +1374,6 @@
 
       const returnToMenu = () => {
         P2P.reset();
-        if (state.serverPollTimer) clearInterval(state.serverPollTimer);
-        state.serverPollTimer = null;
         state.pendingMatchWaitId = null;
         state.serverMatchId = null;
         state.serverSnapshot = null;
@@ -1555,11 +1392,9 @@
       document.getElementById('rematch-btn').addEventListener('click', () => {
         if (state.mode === 'solo') {
           void startSoloMatch();
-        } else if (state.isHost) {
-          void createPeerMatch();
         } else {
-          P2P.send({ type: 'ranked-rematch-request' });
-          showToast('Asking the host to create a rematch...');
+          showToast('Starting rematch...');
+          void requestP2PRematch();
         }
       });
 
