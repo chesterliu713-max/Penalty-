@@ -1,13 +1,24 @@
 {
+  "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test functions/*.test.js",
+    "typecheck:function": "tsc --noEmit --strict --skipLibCheck --target ES2022 --module NodeNext --moduleResolution NodeNext --types node --lib ES2022,DOM --allowJs functions/leaderboard.ts neon.ts"
   },
   "dependencies": {
     "@neon/config": "^1.18.2",
     "@neon/env": "^2.1.31",
+    "@neon/functions": "^0.8.0",
     "@neon/neon-js": "^0.10.3",
+    "jose": "^6.1.0",
+    "pg": "^8.16.3",
     "vite": "^8.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "typescript": "^7.1.2"
   }
 }

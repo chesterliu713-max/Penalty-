@@ -1,6 +1,6 @@
 import { createAuthClient } from "@neon/neon-js/auth";
 
-const authClient = createAuthClient(import.meta.env.VITE_NEON_AUTH_URL);
+export const authClient = createAuthClient(import.meta.env.VITE_NEON_AUTH_URL);
 const authForm = document.getElementById("auth-form");
 const authEmail = document.getElementById("auth-email");
 const authPassword = document.getElementById("auth-password");
@@ -33,6 +33,7 @@ function renderUser(user) {
     ? "You are signed in."
     : "Create an account to get started.";
   authUserEmail.textContent = user?.email ?? "";
+  window.dispatchEvent(new CustomEvent("auth-state-change", { detail: { user } }));
 }
 
 function renderMode() {
