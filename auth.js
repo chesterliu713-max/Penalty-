@@ -11,6 +11,7 @@ const authSignedIn = document.getElementById("auth-signed-in");
 const authUserEmail = document.getElementById("auth-user-email");
 const authSignOut = document.getElementById("auth-sign-out");
 const authMessage = document.getElementById("auth-message");
+const rankedActions = document.getElementById("ranked-actions");
 
 let isSignUp = true;
 let currentUser = null;
@@ -29,6 +30,8 @@ function renderUser(user) {
   authModeToggle.classList.toggle("hidden", isSignedIn);
   authSignedIn.classList.toggle("hidden", !isSignedIn);
   authSignedIn.classList.toggle("flex", isSignedIn);
+  rankedActions.classList.toggle("hidden", !isSignedIn);
+  rankedActions.classList.toggle("flex", isSignedIn);
   authAccountStatus.textContent = isSignedIn
     ? "You are signed in."
     : "Create an account to get started.";
