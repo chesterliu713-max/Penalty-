@@ -321,6 +321,7 @@
             ----
           </div>
           <button id="copy-code-btn" class="btn-ghost w-full rounded-xl py-2.5 text-xs font-bold">Copy 4-Digit Code</button>
+          <button id="copy-link-btn" class="btn-secondary w-full rounded-xl py-2.5 text-xs font-bold">Copy Invite Link</button>
           <p class="text-[11px] text-slate-400">Both players must be signed in and have a username.</p>
         </div>
 
@@ -358,6 +359,7 @@
     import { supabase } from './supabase.js';
     import {
       getProfile,
+      initialProfileReady,
       createMatch,
       getMatch,
       joinRoom,
@@ -1366,6 +1368,48 @@
         const code = document.getElementById('host-code-out').textContent.trim();
         if (code && code !== '----') copyText(code);
       });
+
+      document.getElementById('copy-link-btn').addEventListener('click', () => {
+        const code = document.getElementById('host-code-out').textContent.trim();
+        if (!/^\d{4}$/.test(code)) return;
+        const link = new URL(window.location.href);
+        link.search = '';
+        link.hash = '';
+        link.searchParams.set('room', code);
+        copyText(link.toString());
+      });
+
+      const invitedRoomCode = (() => {
+        const raw = new URLSearchParams(window.location.search).get('room') ?? '';
+        const digits = raw.replace(/\D/g, '').slice(0, 4);
+        return digits.length === 4 ? digits : null;
+      })();
+      let invitedRoomAttempted = false;
+      let invitedRoomPrompted = false;
+
+      function attemptInvitedRoom(profile) {
+        if (!invitedRoomCode || invitedRoomAttempted) return;
+        if (!profile) {
+          if (!invitedRoomPrompted) {
+            invitedRoomPrompted = true;
+            showToast(`Sign in and choose a username to join room ${invitedRoomCode}`);
+          }
+          return;
+        }
+        invitedRoomAttempted = true;
+        document.getElementById('p2p-host-panel').classList.add('hidden');
+        document.getElementById('p2p-join-panel').classList.remove('hidden');
+        document.getElementById('join-code-in').value = invitedRoomCode;
+        document.getElementById('p2p-status').textContent = `Joining room ${invitedRoomCode} from invite link...`;
+        ui.menuOverlay.classList.add('hidden');
+        ui.p2pOverlay.classList.remove('hidden');
+        void P2P.join(invitedRoomCode);
+      }
+
+      window.addEventListener('ranked-profile-change', (event) => {
+        attemptInvitedRoom(event.detail?.profile ?? null);
+      });
+      void initialProfileReady.then((profile) => attemptInvitedRoom(profile));
 
       document.getElementById('mute-btn').addEventListener('click', () => {
         AudioEngine.muted = !AudioEngine.muted;

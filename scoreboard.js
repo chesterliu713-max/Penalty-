@@ -15,6 +15,10 @@ const modeFilter = document.getElementById("leaderboard-mode");
 
 let profile = null;
 let signedIn = false;
+let resolveInitialProfile;
+export const initialProfileReady = new Promise((resolve) => {
+  resolveInitialProfile = resolve;
+});
 
 async function rpc(name, args = {}) {
   const { data, error } = await supabase.rpc(name, args);
@@ -62,6 +66,10 @@ function renderProfile(nextProfile) {
     ? `${profile.username} • Rating ${profile.rating} • GF ${profile.goalsScored} / GA ${profile.goalsConceded} / GD ${profile.goalDifference}`
     : "";
   window.dispatchEvent(new CustomEvent("ranked-profile-change", { detail: { profile } }));
+  if (resolveInitialProfile) {
+    resolveInitialProfile(nextProfile);
+    resolveInitialProfile = null;
+  }
 }
 
 export async function getProfile() {
