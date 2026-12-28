@@ -1993,10 +1993,15 @@
         requestAnimationFrame(loop);
       }
 
-      window.onload = () => {
+      const startGameLoop = () => {
         resizeCanvas();
         requestAnimationFrame(loop);
       };
+      if (document.readyState === 'complete') {
+        startGameLoop();
+      } else {
+        window.addEventListener('load', startGameLoop, { once: true });
+      }
     })();
   </script>
 </body>
