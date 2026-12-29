@@ -1,0 +1,31 @@
+name: Keep Supabase awake
+
+on:
+  schedule:
+    # Supabase free projects pause after 7 days without database activity,
+    # so ping every 3 days (day-of-month steps stay within 4 days at month boundaries).
+    - cron: "17 4 */3 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write a keepalive row in Supabase
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          test -n "$SUPABASE_URL"
+          test -n "$SUPABASE_PUBLISHABLE_KEY"
+          response=$(curl --fail --silent --show-error --retry 3 --retry-all-errors \
+            -X POST "$SUPABASE_URL/rest/v1/rpc/keepalive_ping" \
+            -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+            -H "Authorization: Bearer $SUPABASE_PUBLISHABLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+          echo "$response"
+          echo "$response" | jq -e '.ok == true' > /dev/null
